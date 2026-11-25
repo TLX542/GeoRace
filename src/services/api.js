@@ -1,21 +1,28 @@
 import { Platform } from 'react-native';
+import Constants from 'expo-constants';
 
 /**
  * Base URL of the GeoRace backend (Express, port 3000).
  *
- * In dev the mobile app talks to a backend running on the same machine:
- *  - iOS simulator / web  -> http://localhost:3000
- *  - Android emulator    -> http://10.0.2.2:3000 (emulator's "localhost" is the host)
+ * In dev the mobile app talks to a backend running on the machine that serves
+ * the JS bundle:
+ *  - Expo Go / dev build on a phone -> that machine's LAN IP, taken from the
+ *    Metro host (e.g. "192.168.1.10:8081" -> http://192.168.1.10:3000)
+ *  - Android emulator              -> http://10.0.2.2:3000 (emulator's "localhost" is the host)
+ *  - iOS simulator / web           -> http://localhost:3000
  *
- * Override in production with the EXPO_PUBLIC_API_BASE_URL env var.
+ * Override with the EXPO_PUBLIC_API_BASE_URL env var (production, tunnels...).
  */
+function devApiBaseUrl() {
+  const host = Constants.expoConfig?.hostUri?.split(':')[0];
+  if (host && host !== 'localhost' && host !== '127.0.0.1') return `http://${host}:3000`;
+  return Platform.OS === 'android' ? 'http://10.0.2.2:3000' : 'http://localhost:3000';
+}
+
 const API_BASE_URL =
-  process.env.EXPO_PUBLIC_API_BASE_URL ||
-  (__DEV__
-    ? Platform.OS === 'android'
-      ? 'http://10.0.2.2:3000'
-      : 'http://localhost:3000'
-    : 'http://localhost:3000');
+  process.env.EXPO_PUBLIC_API_BASE_URL || (__DEV__ ? devApiBaseUrl() : 'http://localhost:3000');
+
+if (__DEV__) console.log('[GeoRace] API:', API_BASE_URL);
 
 let authToken = null;
 

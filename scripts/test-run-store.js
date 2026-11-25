@@ -1,0 +1,217 @@
+// Harness: loads the real runStore.js + storage.js with mocked RN/Expo deps.
+// Usage: npm run test:runs   (no app, phone or backend needed)
+const path = require('path');
+const Module = require('module');
+const assert = require('assert');
+
+const ROOT = path.resolve(__dirname, '..');
+const babel = require(path.join(ROOT, 'node_modules/@babel/core'));
+const SRC = path.join(ROOT, 'src');
+
+// ---- mocks ----
+const mem = new Map();
+const AsyncStorage = {
+  getItem: async (k) => (mem.has(k) ? mem.get(k) : null),
+  setItem: async (k, v) => void mem.set(k, v),
+  removeItem: async (k) => void mem.delete(k),
+};
+const server = { up: true, runs: [], posts: 0 };
+function netErr() { const e = new Error('Network request failed'); return e; }
+const api = {
+  postRun: async (body) => {
+    if (!server.up) throw netErr();
+    server.posts++;
+    assert(!('userId' in body), 'userId must not be sent to the server');
+    if (!server.runs.some((r) => r.clientId === body.clientId)) server.runs.push({ ...body, id: 'srv-' + body.clientId });
+    return { run: body };
+  },
+  getRuns: async () => { if (!server.up) throw netErr(); return { runs: [...server.runs] }; },
+};
+let user = { id: 'user-A' };
+const mocks = {
+  '@react-native-async-storage/async-storage': { __esModule: true, default: AsyncStorage },
+  [path.join(SRC, 'services/api')]: { api },
+  [path.join(SRC, 'stores/authStore')]: { useAuthStore: { getState: () => ({ user }) } },
+  [path.join(SRC, 'services/location')]: {
+    ensureLocationPermissions: async () => true,
+    startLocationWatch: async () => ({ remove() {} }),
+    getLastKnownLocation: async () => null,
+  },
+  [path.join(SRC, 'services/ghost')]: {},
+  [path.join(SRC, 'data/prefab-ghosts')]: { PREFAB_GHOSTS: [] },
+};
+
+const origResolve = Module._resolveFilename;
+Module._resolveFilename = function (req, parent, ...rest) {
+  if (mocks[req]) return req;
+  if (req.startsWith('.') && parent?.filename) {
+    const abs = path.resolve(path.dirname(parent.filename), req);
+    if (mocks[abs]) return abs;
+  }
+  return origResolve.call(this, req, parent, ...rest);
+};
+const origLoad = Module._load;
+Module._load = function (req, parent, ...rest) {
+  const resolved = Module._resolveFilename(req, parent);
+  if (mocks[resolved]) return mocks[resolved];
+  return origLoad.call(this, req, parent, ...rest);
+};
+require.extensions['.js'] = function (mod, filename) {
+  const code = require('fs').readFileSync(filename, 'utf8');
+  if (!filename.startsWith(SRC)) return mod._compile(code, filename);
+  const out = babel.transformSync(code, {
+    filename, babelrc: false, configFile: false,
+    plugins: [require.resolve(path.join(ROOT, 'node_modules/@babel/plugin-transform-modules-commonjs'))],
+  });
+  mod._compile(out.code, filename);
+};
+console.warn = () => {};
+
+const { useRunStore } = require(path.join(SRC, 'stores/runStore.js'));
+const store = useRunStore;
+const pendingRaw = () => JSON.parse(mem.get('georace:runs') || '[]');
+
+// Simulates a run that was started and is in progress.
+function fakeRunning(extra = {}) {
+  store.setState({
+    isRunning: true, isPaused: false, clientId: require(path.join(SRC, 'utils/id.js')).uuidv4(),
+    startTime: Date.now() - 60000, elapsedMs: 60000, distanceM: 250, pausedMs: 0,
+    points: [{ lat: 1, lng: 1, t: 0 }, { lat: 1.001, lng: 1, t: 60000 }], checkpoints: [], ...extra,
+  });
+}
+
+const tests = [];
+const test = (name, fn) => tests.push([name, fn]);
+
+test('bug 1: stopRun saves and reloads without throwing', async () => {
+  fakeRunning();
+  const run = await store.getState().stopRun();
+  assert.equal(server.runs.length, 1);
+  assert.equal(store.getState().isRunning, false);
+  assert.equal(store.getState().runs.length, 1);
+  assert.equal(run.clientId, server.runs[0].clientId);
+});
+
+test('offline: run is queued with userId, shown as pending', async () => {
+  server.up = false;
+  fakeRunning();
+  await store.getState().stopRun();
+  assert.equal(pendingRaw().length, 1);
+  assert.equal(pendingRaw()[0].userId, 'user-A');
+  const { runs } = store.getState();
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].pending, true);
+});
+
+test('back online: queue is uploaded once, no duplicate on retry', async () => {
+  server.up = true;
+  await store.getState().reloadRuns();
+  assert.equal(pendingRaw().length, 0);
+  assert.equal(server.runs.length, 2);
+  assert(store.getState().runs.every((r) => !r.pending));
+});
+
+test('legacy local run without clientId/userId gets uploaded', async () => {
+  mem.set('georace:runs', JSON.stringify([{ id: '123', startedAt: 1, durationMs: 1, distanceM: 1, points: [] }]));
+  await store.getState().reloadRuns();
+  assert.equal(pendingRaw().length, 0);
+  assert.equal(server.runs.length, 3);
+});
+
+test('bug 3: another account never uploads or sees user A pending runs', async () => {
+  server.up = false;
+  fakeRunning();
+  await store.getState().stopRun(); // queued for user-A
+  server.up = true;
+  user = { id: 'user-B' };
+  await store.getState().reloadRuns();
+  assert.equal(server.runs.length, 3, 'user B must not upload A run');
+  assert.equal(pendingRaw().length, 1, 'A run stays queued');
+  assert(!store.getState().runs.some((r) => r.pending), 'B must not see A pending run');
+  await store.getState().clearAllRuns();
+  assert.equal(pendingRaw().length, 1, "clearAllRuns as B keeps A's run");
+  user = { id: 'user-A' };
+  await store.getState().reloadRuns();
+  assert.equal(pendingRaw().length, 0);
+  assert.equal(server.runs.length, 4);
+});
+
+test('400 from server drops the run instead of blocking the queue', async () => {
+  const orig = api.postRun;
+  let calls = 0;
+  api.postRun = async (b) => { calls++; if (b.clientId === 'bad') { const e = new Error('bad'); e.status = 400; throw e; } return orig(b); };
+  mem.set('georace:runs', JSON.stringify([
+    { clientId: 'bad', userId: 'user-A', startedAt: 2 },
+    { clientId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', userId: 'user-A', startedAt: 1, durationMs: 1, distanceM: 1, points: [] },
+  ]));
+  await store.getState().reloadRuns();
+  api.postRun = orig;
+  assert.equal(calls, 2);
+  assert.equal(pendingRaw().length, 0);
+});
+
+test('crash: snapshot on pause, offered on relaunch to same user only', async () => {
+  fakeRunning();
+  await store.getState().pauseRun();
+  await new Promise((r) => setTimeout(r, 10));
+  const snap = JSON.parse(mem.get('georace:activeRun'));
+  assert.equal(snap.userId, 'user-A');
+  assert.equal(snap.points.length, 2);
+  // "relaunch": fresh state
+  store.setState({ isRunning: false, isPaused: false, recoverableRun: null, timerId: null });
+  user = { id: 'user-B' };
+  await store.getState().init();
+  assert.equal(store.getState().recoverableRun, null, 'not offered to another user');
+  user = { id: 'user-A' };
+  await store.getState().init();
+  assert(store.getState().recoverableRun, 'offered to owner');
+});
+
+test('crash: "Enregistrer" uploads the snapshot and clears it', async () => {
+  const before = server.runs.length;
+  await store.getState().saveRecoveredRun();
+  assert.equal(server.runs.length, before + 1);
+  assert(!mem.has('georace:activeRun'));
+});
+
+test('crash: "Reprendre" restores the run and counts downtime as pause', async () => {
+  fakeRunning();
+  await store.getState().pauseRun();
+  await new Promise((r) => setTimeout(r, 10));
+  const snap = JSON.parse(mem.get('georace:activeRun'));
+  store.setState({ isRunning: false, isPaused: false, points: [], distanceM: 0, recoverableRun: null });
+  await store.getState().init();
+  const res = await store.getState().resumeRecoveredRun();
+  const s = store.getState();
+  assert.equal(res.ok, true);
+  assert.equal(s.isRunning, true);
+  assert.equal(s.isPaused, false);
+  assert.equal(s.clientId, snap.clientId);
+  assert.equal(s.points.length, 2);
+  assert.equal(s.distanceM, 250);
+  assert(s.pausedMs >= 0 && s.skipNextDistance === true);
+  clearInterval(s.timerId);
+  await store.getState().stopRun();
+  assert(!mem.has('georace:activeRun'), 'snapshot cleared after stop');
+});
+
+test('crash: "Supprimer" discards the snapshot', async () => {
+  fakeRunning();
+  await store.getState().pauseRun();
+  await new Promise((r) => setTimeout(r, 10));
+  store.setState({ isRunning: false, recoverableRun: null });
+  await store.getState().init();
+  await store.getState().discardRecoveredRun();
+  assert(!mem.has('georace:activeRun'));
+  assert.equal(store.getState().recoverableRun, null);
+});
+
+(async () => {
+  let failed = 0;
+  for (const [name, fn] of tests) {
+    try { await fn(); console.log('✅', name); }
+    catch (e) { failed++; console.log('❌', name, '\n   ', e.message); }
+  }
+  console.log(failed ? `${failed} échec(s)` : 'Tous les tests passent');
+  process.exit(failed ? 1 : 0);
+})();

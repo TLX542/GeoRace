@@ -13,14 +13,30 @@ import {
 } from '../services/storage';
 import { buildGhostFromDummy, buildGhostFromPrefab, buildGhostFromPrefabAsync, buildGhostFromRun, ghostTimeAtCheckpoint } from '../services/ghost';
 import { uuidv4 } from '../utils/id';
+import { useAuthStore } from './authStore';
+
+function currentUserId() {
+  return useAuthStore.getState().user?.id ?? null;
+}
 
 /**
- * Uploads the runs queued locally while the backend was unreachable.
- * Uploads are idempotent (clientId), so a run sent twice is not duplicated.
- * Stops at the first network/auth error and keeps the rest for the next sync;
- * runs rejected as invalid (400) are dropped so they don't block the queue.
+ * Whether a locally stored run/snapshot belongs to the logged-in user.
+ * Runs saved by older builds have no userId and are given to whoever syncs first.
+ */
+function isOwnedBy(run, userId) {
+  return !run.userId || run.userId === userId;
+}
+
+/**
+ * Uploads the logged-in user's runs queued locally while the backend was
+ * unreachable. Uploads are idempotent (clientId), so a run sent twice is not
+ * duplicated. Stops at the first network/auth error and keeps the rest for the
+ * next sync; runs rejected as invalid (400) are dropped so they don't block the queue.
+ * Other accounts' runs stay queued until that account logs in again.
  */
 async function syncPendingRuns() {
+  const userId = currentUserId();
+  if (!userId) return;
   let pending = await loadPendingRuns();
   if (!pending.length) return;
 
@@ -32,9 +48,10 @@ async function syncPendingRuns() {
   }
 
   const done = new Set();
-  for (const run of pending) {
+  for (const run of pending.filter((r) => isOwnedBy(r, userId))) {
     try {
-      await api.postRun(run);
+      const { userId: _owner, ...body } = run;
+      await api.postRun(body);
       done.add(run.clientId);
     } catch (error) {
       if (error.status === 400) {
@@ -64,7 +81,10 @@ async function loadRuns() {
     console.warn('[GeoRace] synchronisation des runs impossible:', error.message);
   }
 
-  const pending = (await loadPendingRuns()).map((run) => ({ ...run, id: run.clientId, pending: true }));
+  const userId = currentUserId();
+  const pending = (await loadPendingRuns())
+    .filter((run) => isOwnedBy(run, userId))
+    .map((run) => ({ ...run, id: run.clientId, pending: true }));
   try {
     const { runs } = await api.getRuns();
     return [...pending, ...runs].sort((a, b) => new Date(b.startedAt) - new Date(a.startedAt));
@@ -83,7 +103,7 @@ async function persistRun(run) {
     await api.postRun(run);
   } catch (error) {
     console.warn('[GeoRace] backend indisponible, sauvegarde locale:', error.message);
-    await addPendingRun(run);
+    await addPendingRun({ ...run, userId: currentUserId() });
   }
 }
 import { PREFAB_GHOSTS } from '../data/prefab-ghosts';
@@ -188,6 +208,7 @@ export const useRunStore = create((set, get) => {
     const state = get();
     if (!state.isRunning || !state.startTime) return;
     saveActiveRun({
+      userId: currentUserId(),
       clientId: state.clientId,
       startTime: state.startTime,
       pausedMs: state.pausedMs,
@@ -474,7 +495,7 @@ export const useRunStore = create((set, get) => {
       const state = get();
       if (!state.isRunning && !state.starting) {
         const snapshot = await loadActiveRun().catch(() => null);
-        if (snapshot?.startTime) set({ recoverableRun: snapshot });
+        if (snapshot?.startTime && isOwnedBy(snapshot, currentUserId())) set({ recoverableRun: snapshot });
       }
       await get().reloadRuns();
     },
@@ -800,7 +821,10 @@ export const useRunStore = create((set, get) => {
     },
 
     async clearAllRuns() {
-      await clearPendingRuns();
+      const userId = currentUserId();
+      const others = (await loadPendingRuns()).filter((run) => run.userId && run.userId !== userId);
+      if (others.length) await savePendingRuns(others);
+      else await clearPendingRuns();
       set({ runs: [], lastRun: null });
     },
 

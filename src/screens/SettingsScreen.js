@@ -59,6 +59,21 @@ export default function SettingsScreen() {
         })}
       </View>
 
+      {__DEV__ && (
+        <>
+          <Text style={styles.section}>Test (dev uniquement)</Text>
+          <TouchableOpacity
+            style={[styles.choiceFull, ghostMode === 'dummy' && styles.choiceActive]}
+            onPress={() => {
+              setGhostMode('dummy');
+              setRefreshPreview(true);
+            }}
+          >
+            <Text style={styles.choiceText}>Parcours de test (départ ici)</Text>
+          </TouchableOpacity>
+        </>
+      )}
+
       <Text style={styles.section}>Donnees locales</Text>
       <TouchableOpacity style={styles.clearButton} onPress={handleClear}>
         <Text style={styles.clearText}>Supprimer l'historique</Text>

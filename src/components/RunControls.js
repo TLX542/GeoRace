@@ -4,10 +4,13 @@ import { formatDuration, paceFrom } from '../utils/time';
 
 export default function RunControls({
   isRunning,
+  isPaused = false,
   distanceM,
   elapsedMs,
   onStart,
   onStop,
+  onPause,
+  onResume,
   starting = false,
   startCountdown = 0,
   bottomInset = 0,
@@ -40,9 +43,17 @@ export default function RunControls({
           <Text style={styles.buttonText}>{startCountdown > 0 ? `${startCountdown}` : 'Start'}</Text>
         </TouchableOpacity>
       ) : (
-        <TouchableOpacity style={[styles.button, styles.stop]} onPress={onStop}>
-          <Text style={styles.buttonText}>Stop</Text>
-        </TouchableOpacity>
+        <View style={styles.row}>
+          <TouchableOpacity
+            style={[styles.button, styles.rowButton, isPaused ? styles.start : styles.pause]}
+            onPress={isPaused ? onResume : onPause}
+          >
+            <Text style={styles.buttonText}>{isPaused ? 'Reprendre' : 'Pause'}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={[styles.button, styles.rowButton, styles.stop]} onPress={onStop}>
+            <Text style={styles.buttonText}>Stop</Text>
+          </TouchableOpacity>
+        </View>
       )}
     </View>
   );
@@ -80,8 +91,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     minHeight: 48,
   },
+  row: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  rowButton: {
+    flex: 1,
+  },
   start: {
     backgroundColor: '#1DB954',
+  },
+  pause: {
+    backgroundColor: '#F39C12',
   },
   stop: {
     backgroundColor: '#E74C3C',

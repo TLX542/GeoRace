@@ -6,12 +6,49 @@ Branche temporaire pour fiabiliser l'enregistrement des runs. Partie de `backend
 
 ## Pour tester la branche
 
+### Tests automatiques (sans téléphone ni backend)
+
 ```bash
-npm run db:up        # Postgres + Adminer
-npm run db:migrate   # ⚠️ à lancer une fois : ajoute la colonne runs.client_id sur une DB existante
-npm run backend:start
-npm start
+npm run test:runs
 ```
+
+Ce script charge le vrai `runStore.js` et le vrai `storage.js`, avec AsyncStorage en mémoire, un faux serveur qu'on peut couper et un faux compte connecté. Il couvre 10 scénarios : file hors-ligne, renvoi sans doublon, changement de compte, 400, récupération après crash (Reprendre / Enregistrer / Supprimer).
+
+### Sur l'appli Expo (téléphone)
+
+**Prérequis :**
+- **Node ≥ 22.13.** Expo SDK 58 ne marche pas avec Node 18. Node 22 est déjà installé via nvm, mais `nvm use 22` est bloqué par le `prefix` de `~/.npmrc`. Deux solutions :
+  - `nvm use --delete-prefix v22.22.0` (retire le `prefix` de `~/.npmrc`) ;
+  - ou, pour le terminal courant seulement : `export PATH=$HOME/.nvm/versions/node/v22.22.0/bin:$PATH`.
+- **Expo Go** en version SDK 58 sur le téléphone, connecté au **même Wi-Fi** que le PC.
+- **Pare-feu :** `ufw` est actif. Si l'app n'arrive pas à joindre le backend : `sudo ufw allow 3000/tcp` (et `8081/tcp` pour Metro si le QR code ne charge pas).
+
+**Lancement (2 terminaux) :**
+
+```bash
+# Terminal 1 : DB + backend
+npm run db:up
+npm run db:migrate   # ⚠️ une fois : ajoute runs.client_id sur une DB existante
+npm run backend:start
+
+# Terminal 2 : app
+npx expo start       # scanner le QR code avec Expo Go
+```
+
+Il n'y a plus d'IP à configurer : en dev, l'app déduit l'IP du PC depuis Metro (`expo-constants`). Au démarrage, les logs Metro affichent `[GeoRace] API: http://<ip-du-pc>:3000`. On peut toujours forcer l'URL avec `EXPO_PUBLIC_API_BASE_URL=http://...:3000 npx expo start`.
+
+**Pour courir chez soi :** Settings → « Parcours de test (départ ici) ». Cette option n'existe qu'en dev ; elle génère un ghost qui part de ta position, donc Start marche n'importe où.
+
+**Scénarios à tester :**
+
+| Scénario | Étapes | Résultat attendu |
+|----------|--------|------------------|
+| Enregistrement normal | Start → attendre 15 s → Stop | Run dans l'Historique ; visible dans Adminer (http://localhost:8080, serveur `db`, user `georace`, mdp `georace-dev-password`) table `runs` |
+| Pause | Start → Pause → attendre → Reprendre → Stop | Le temps n'avance pas pendant la pause |
+| Hors-ligne | Ctrl+C sur le backend → Start → Stop → Historique | Run avec le badge « En attente d'envoi » |
+| Resynchronisation | Relancer `npm run backend:start` → rouvrir l'Historique | Badge disparu, run présent une seule fois dans Adminer |
+| Crash | Start → attendre **plus de 15 s** (5 s de décompte + 10 s pour le 1er snapshot) → fermer Expo Go depuis les apps récentes → rouvrir le projet → se reconnecter | Alerte « Course interrompue » avec Supprimer / Enregistrer / Reprendre |
+| Compte | Mettre un run en attente (hors-ligne) → se déconnecter → se connecter avec un autre compte → relancer le backend | Le 2e compte ne voit ni n'envoie le run du 1er |
 
 `db:migrate` rejoue `src/backend/init.sql`, qui est idempotent. Ça ne casse rien sur une DB déjà à jour.
 
@@ -45,32 +82,48 @@ npm start
   - **Supprimer :** jette la course.
 - Au pire, on perd les ~10 dernières secondes de points.
 
+## 4. Autres corrections
+
+| Bug | Correction |
+|-----|------------|
+| La pause n'était pas accessible dans l'UI (`RunControls` ne recevait ni `onPause` ni `onResume`) | Pendant une course, deux boutons : **Pause / Reprendre** et **Stop** |
+| Faute de frappe `buildGhostFromPrefixAsync` dans `RunScreen.js` : la preview des parcours prefab ne suivait jamais les routes (erreur masquée par le `catch`) | `buildGhostFromPrefabAsync` |
+| Les runs en attente n'étaient liés à aucun compte : après un changement de compte, ils partaient sur le nouveau | Chaque run en attente et chaque snapshot porte un `userId`. Seuls les runs du compte connecté sont affichés, envoyés ou proposés à la récupération. Ceux d'un autre compte restent dans la file jusqu'à sa reconnexion. Les vieux runs sans `userId` vont au premier compte qui synchronise. « Supprimer l'historique » ne supprime que les runs du compte connecté |
+| Sur un vrai téléphone, l'app visait `10.0.2.2` (Android) ou `localhost` (iOS) et n'atteignait jamais le backend sans `EXPO_PUBLIC_API_BASE_URL` | En dev, l'IP du PC est déduite de l'hôte Metro (`expo-constants`) |
+
 ## Fichiers touchés
 
 | Fichier | Changement |
 |---------|------------|
 | `src/backend/init.sql` | colonne `client_id` + index unique (idempotent) |
 | `src/backend/server.js` | `publicRun()` camelCase, validation `clientId`, insert idempotent |
-| `package.json` | script `db:migrate` |
+| `package.json` / `package-lock.json` | scripts `db:migrate` et `test:runs`, dépendance `expo-constants` |
 | `src/utils/id.js` | nouveau : générateur d'UUID v4 |
 | `src/services/storage.js` | file d'attente (`loadPendingRuns`, `addPendingRun`…) et snapshot (`saveActiveRun`, `loadActiveRun`, `clearActiveRun`) |
-| `src/stores/runStore.js` | `syncPendingRuns`, `loadRuns`, `clientId` par course, snapshot dans le timer, `saveRecoveredRun`, `resumeRecoveredRun`, `discardRecoveredRun`, fix `get().reloadRuns()` |
-| `src/screens/RunScreen.js` | alerte « Course interrompue » |
+| `src/services/api.js` | URL du backend déduite de l'hôte Metro en dev, log de l'URL utilisée |
+| `src/stores/runStore.js` | `syncPendingRuns`, `loadRuns`, `clientId` par course, snapshot dans le timer, `saveRecoveredRun`, `resumeRecoveredRun`, `discardRecoveredRun`, fix `get().reloadRuns()`, runs en attente liés au compte (`userId`) |
+| `src/screens/RunScreen.js` | alerte « Course interrompue », pause branchée, fix `buildGhostFromPrefabAsync` |
+| `src/components/RunControls.js` | boutons Pause / Reprendre + Stop |
+| `src/screens/SettingsScreen.js` | option « Parcours de test (départ ici) », en dev uniquement |
 | `src/screens/HistoryScreen.js` | badge « En attente d'envoi » |
+| `scripts/test-run-store.js` | nouveau : tests du store (`npm run test:runs`) |
 
 ## Tests effectués
 
 - ✅ Backend sur la vraie DB : 1er `POST` en 201 ; renvoi du même `clientId` en 200 avec le même id ; `clientId` invalide en 400 ; sans `clientId`, deux 201 ; `GET /runs` en camelCase. L'utilisateur de test a été supprimé.
-- ✅ Syntaxe de tous les fichiers vérifiée (parser Babel). Les UUID générés passent la validation serveur (10 000 tirages, tous uniques).
-- ⏳ **Pas encore testé sur téléphone :** la file hors-ligne (couper le backend, finir une course, le relancer, ouvrir l'Historique) et la récupération après crash (lancer une course, tuer l'app après plus de 10 s, la relancer).
+- ✅ Les UUID générés passent la validation serveur (10 000 tirages, tous uniques).
+- ✅ `npm run test:runs` : 10/10 scénarios du store passent.
+- ✅ `npx expo export --platform android` : l'app compile entièrement avec Metro (Node 22).
+- ⏳ **Pas encore testé sur téléphone** : suivre le tableau « Scénarios à tester » plus haut.
 
 ## Limites connues / à faire
 
-- La file d'attente n'est pas liée à un utilisateur : si on se déconnecte et qu'un autre compte se connecte, ses runs en attente seraient envoyés sur le nouveau compte.
-- `RunControls` ne reçoit ni `onPause` ni `onResume` : la pause n'est pas accessible depuis l'UI (bug préexistant).
-- `RunScreen.js` appelle `buildGhostFromPrefixAsync` (faute de frappe, au lieu de `buildGhostFromPrefabAsync`) : la preview des parcours prefab ne suit jamais les routes (bug préexistant, l'erreur est masquée par le `catch`).
+- **La session n'est pas conservée au redémarrage** (bug préexistant) : `authStore.login()` et `register()` n'appellent pas `persistToken()`, donc il faut se reconnecter après chaque fermeture de l'app. La récupération après crash marche quand même, l'alerte apparaît après la reconnexion.
+- **Pas de mode hors-ligne au lancement** (bug préexistant) : `loadMe()` supprime le token sur n'importe quelle erreur, y compris réseau. Sans backend au démarrage, on retombe sur l'écran de connexion. La file d'attente sert donc surtout aux coupures *pendant* l'utilisation.
+- Après `npm install` avec npm 10, le `package-lock.json` gagne des entrées de peer deps optionnelles. C'est sans effet, mais ça fera du bruit dans le diff si ton coéquipier utilise une autre version de npm.
 - Étape suivante possible : enrichir le modèle (`status`, `ghost_type`, `ghost_ref`, `completed`) pour les classements par parcours.
 
 ## Historique des modifs
 
 - **2026-11-25 :** création de la branche, correction des 3 bugs, file d'attente hors-ligne idempotente, sauvegarde anti-crash de la course en cours.
+- **2026-11-25 :** pause branchée dans l'UI, fix `buildGhostFromPrefabAsync`, runs en attente liés au compte, URL backend automatique sur téléphone, parcours de test en dev, tests du store (`npm run test:runs`), guide de test Expo.

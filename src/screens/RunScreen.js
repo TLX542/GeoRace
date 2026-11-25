@@ -22,6 +22,7 @@ export default function RunScreen() {
   const resumeRun = useRunStore((s) => s.resumeRun);
   const dismissResults = useRunStore((s) => s.dismissResults);
   const isRunning = useRunStore((s) => s.isRunning);
+  const isPaused = useRunStore((s) => s.isPaused);
   const starting = useRunStore((s) => s.starting);
   const startCountdown = useRunStore((s) => s.startCountdown);
   const distanceM = useRunStore((s) => s.distanceM);
@@ -69,7 +70,7 @@ export default function RunScreen() {
           onPress: async () => {
             const result = await resumeRecoveredRun();
             if (!result.ok) {
-              Alert.alert('GPS', 'GPS indisponible. La course est en pause, arrête-la pour l\'enregistrer.');
+              Alert.alert('GPS', 'GPS indisponible. La course est en pause, appuie sur Reprendre une fois le GPS actif.');
             }
           },
         },
@@ -124,7 +125,7 @@ export default function RunScreen() {
         let preview;
         try {
           preview = await Promise.race([
-            buildGhostFromPrefixAsync(prefab),
+            buildGhostFromPrefabAsync(prefab),
             new Promise((_, reject) =>
               setTimeout(() => reject(new Error('preview build timeout')), 10000)
             ),
@@ -234,10 +235,13 @@ export default function RunScreen() {
       <CheckpointToast checkpoint={lastCrossedCheckpoint} hasGhost={!!activeGhost} />
       <RunControls
         isRunning={isRunning}
+        isPaused={isPaused}
         distanceM={distanceM}
         elapsedMs={elapsedMs}
         onStart={handleStart}
         onStop={handleStop}
+        onPause={handlePause}
+        onResume={handleResume}
         starting={starting}
         startCountdown={startCountdown}
         bottomInset={3}
