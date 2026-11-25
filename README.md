@@ -188,7 +188,9 @@ npm run backend:start
 ```
 
 La base PostgreSQL est lancée par Docker et son schéma est initialisé par
-[`src/backend/init.sql`](./src/backend/init.sql). Pour arrêter le conteneur :
+[`src/backend/init.sql`](./src/backend/init.sql). Une interface Adminer est disponible
+sur http://localhost:8080 (système PostgreSQL, serveur `db`, utilisateur `georace`,
+base `georace`). Pour arrêter les conteneurs :
 
 ```bash
 npm run db:down
