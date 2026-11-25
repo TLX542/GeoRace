@@ -1,5 +1,5 @@
-// Harness: loads the real runStore.js + storage.js with mocked RN/Expo deps.
-// Usage: npm run test:runs   (no app, phone or backend needed)
+// Harness: loads the real runStore.js, storage.js and authStore.js with mocked RN/Expo deps.
+// Usage: npm run test:stores   (no app, phone or backend needed)
 const path = require('path');
 const Module = require('module');
 const assert = require('assert');
@@ -26,11 +26,23 @@ const api = {
     return { run: body };
   },
   getRuns: async () => { if (!server.up) throw netErr(); return { runs: [...server.runs] }; },
+  login: async () => { if (!server.up) throw netErr(); return { user: { id: 'user-A', username: 'a' }, token: 'tok-A' }; },
+  register: async () => { if (!server.up) throw netErr(); return { user: { id: 'user-A', username: 'a' }, token: 'tok-A' }; },
+  me: async () => {
+    if (!server.up) throw netErr();
+    if (server.rejectToken) { const e = new Error('Invalid authentication token'); e.status = 401; throw e; }
+    return { user: { id: 'user-A', username: 'a-renamed' } };
+  },
 };
+let apiToken = null;
 let user = { id: 'user-A' };
 const mocks = {
   '@react-native-async-storage/async-storage': { __esModule: true, default: AsyncStorage },
-  [path.join(SRC, 'services/api')]: { api },
+  [path.join(SRC, 'services/api')]: {
+    api,
+    setAuthToken: (t) => { apiToken = t || null; },
+    clearAuthToken: () => { apiToken = null; },
+  },
   [path.join(SRC, 'stores/authStore')]: { useAuthStore: { getState: () => ({ user }) } },
   [path.join(SRC, 'services/location')]: {
     ensureLocationPermissions: async () => true,
@@ -204,6 +216,67 @@ test('crash: "Supprimer" discards the snapshot', async () => {
   await store.getState().discardRecoveredRun();
   assert(!mem.has('georace:activeRun'));
   assert.equal(store.getState().recoverableRun, null);
+});
+
+// ---- auth (real authStore.js; runStore above uses a mocked one) ----
+const { useAuthStore } = require(path.join(SRC, 'stores/authStore.js'));
+const auth = useAuthStore;
+const resetAuthMemory = () => auth.setState({ user: null, token: null, loading: false, error: null });
+
+// Simulates an app restart: fresh in-memory state, same AsyncStorage.
+async function relaunch() {
+  resetAuthMemory();
+  apiToken = null;
+  await auth.getState().initialize();
+  await auth.getState().loadMe();
+}
+
+test('auth: login persists the session across restarts', async () => {
+  server.up = true; server.rejectToken = false;
+  mem.delete('georace:auth_token'); mem.delete('georace:auth_user');
+  const res = await auth.getState().login('a@a.fr', 'password123');
+  assert.equal(res.ok, true);
+  assert.equal(mem.get('georace:auth_token'), 'tok-A');
+  await relaunch();
+  assert.equal(auth.getState().user?.id, 'user-A');
+  assert.equal(auth.getState().user?.username, 'a-renamed', 'profile refreshed from /me');
+  assert.equal(apiToken, 'tok-A');
+});
+
+test('auth: register persists the session too', async () => {
+  mem.delete('georace:auth_token'); mem.delete('georace:auth_user');
+  await auth.getState().register('a@a.fr', 'a', 'password123');
+  await relaunch();
+  assert.equal(auth.getState().user?.id, 'user-A');
+});
+
+test('auth: backend down at launch keeps the session (cached profile)', async () => {
+  server.up = false;
+  await relaunch();
+  assert.equal(auth.getState().user?.id, 'user-A');
+  assert.equal(auth.getState().token, 'tok-A');
+  assert.equal(apiToken, 'tok-A');
+  assert(mem.has('georace:auth_token'));
+  server.up = true;
+});
+
+test('auth: rejected token (401) logs out and clears storage', async () => {
+  server.rejectToken = true;
+  await relaunch();
+  server.rejectToken = false;
+  assert.equal(auth.getState().user, null);
+  assert.equal(auth.getState().token, null);
+  assert.equal(apiToken, null);
+  assert(!mem.has('georace:auth_token') && !mem.has('georace:auth_user'));
+});
+
+test('auth: logout clears the saved session', async () => {
+  await auth.getState().login('a@a.fr', 'password123');
+  auth.getState().logout();
+  await new Promise((r) => setTimeout(r, 10));
+  assert(!mem.has('georace:auth_token') && !mem.has('georace:auth_user'));
+  await relaunch();
+  assert.equal(auth.getState().user, null);
 });
 
 (async () => {

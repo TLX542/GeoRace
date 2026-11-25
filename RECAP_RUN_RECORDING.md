@@ -9,10 +9,12 @@ Branche temporaire pour fiabiliser l'enregistrement des runs. Partie de `backend
 ### Tests automatiques (sans téléphone ni backend)
 
 ```bash
-npm run test:runs
+npm run test:stores
 ```
 
-Ce script charge le vrai `runStore.js` et le vrai `storage.js`, avec AsyncStorage en mémoire, un faux serveur qu'on peut couper et un faux compte connecté. Il couvre 10 scénarios : file hors-ligne, renvoi sans doublon, changement de compte, 400, récupération après crash (Reprendre / Enregistrer / Supprimer).
+Ce script charge les vrais `runStore.js`, `storage.js` et `authStore.js`, avec AsyncStorage en mémoire, un faux serveur qu'on peut couper et un faux compte connecté. Il couvre 15 scénarios :
+- runs : file hors-ligne, renvoi sans doublon, changement de compte, 400, récupération après crash (Reprendre / Enregistrer / Supprimer) ;
+- auth : session gardée au redémarrage, démarrage sans backend, token rejeté, déconnexion.
 
 ### Sur l'appli Expo (téléphone)
 
@@ -47,7 +49,9 @@ Il n'y a plus d'IP à configurer : en dev, l'app déduit l'IP du PC depuis Metro
 | Pause | Start → Pause → attendre → Reprendre → Stop | Le temps n'avance pas pendant la pause |
 | Hors-ligne | Ctrl+C sur le backend → Start → Stop → Historique | Run avec le badge « En attente d'envoi » |
 | Resynchronisation | Relancer `npm run backend:start` → rouvrir l'Historique | Badge disparu, run présent une seule fois dans Adminer |
-| Crash | Start → attendre **plus de 15 s** (5 s de décompte + 10 s pour le 1er snapshot) → fermer Expo Go depuis les apps récentes → rouvrir le projet → se reconnecter | Alerte « Course interrompue » avec Supprimer / Enregistrer / Reprendre |
+| Crash | Start → attendre **plus de 15 s** (5 s de décompte + 10 s pour le 1er snapshot) → fermer Expo Go depuis les apps récentes → rouvrir le projet | Alerte « Course interrompue » avec Supprimer / Enregistrer / Reprendre |
+| Session | Se connecter → fermer Expo Go → rouvrir le projet | Toujours connecté, pas d'écran de login |
+| Démarrage hors-ligne | Ctrl+C sur le backend → fermer Expo Go → rouvrir le projet | Toujours connecté, l'app s'ouvre ; les runs partent en attente |
 | Compte | Mettre un run en attente (hors-ligne) → se déconnecter → se connecter avec un autre compte → relancer le backend | Le 2e compte ne voit ni n'envoie le run du 1er |
 
 `db:migrate` rejoue `src/backend/init.sql`, qui est idempotent. Ça ne casse rien sur une DB déjà à jour.
@@ -91,13 +95,22 @@ Il n'y a plus d'IP à configurer : en dev, l'app déduit l'IP du PC depuis Metro
 | Les runs en attente n'étaient liés à aucun compte : après un changement de compte, ils partaient sur le nouveau | Chaque run en attente et chaque snapshot porte un `userId`. Seuls les runs du compte connecté sont affichés, envoyés ou proposés à la récupération. Ceux d'un autre compte restent dans la file jusqu'à sa reconnexion. Les vieux runs sans `userId` vont au premier compte qui synchronise. « Supprimer l'historique » ne supprime que les runs du compte connecté |
 | Sur un vrai téléphone, l'app visait `10.0.2.2` (Android) ou `localhost` (iOS) et n'atteignait jamais le backend sans `EXPO_PUBLIC_API_BASE_URL` | En dev, l'IP du PC est déduite de l'hôte Metro (`expo-constants`) |
 
+## 5. Corrections de l'auth
+
+| Bug | Effet avant | Correction |
+|-----|-------------|------------|
+| `login()` et `register()` ne sauvegardaient pas le token | Il fallait se reconnecter à chaque ouverture de l'app | Le token **et** le profil sont sauvegardés dans AsyncStorage (`georace:auth_token`, `georace:auth_user`) à la connexion et à l'inscription, et effacés à la déconnexion |
+| `loadMe()` supprimait le token sur n'importe quelle erreur, même réseau | Sans backend au lancement, retour à l'écran de connexion : le mode hors-ligne ne servait à rien au démarrage | La session n'est supprimée que si le serveur **rejette** le token (401/403/404). Sur une erreur réseau ou 5xx, l'app démarre avec le dernier profil connu. Les runs partent dans la file et sont envoyés au retour du backend |
+
+Avec un token expiré (7 jours) pendant une période hors-ligne, l'envoi de la file renvoie 401 : les runs restent en attente. Au lancement suivant avec le backend joignable, `loadMe()` déconnecte, et les runs sont envoyés après la reconnexion du même compte.
+
 ## Fichiers touchés
 
 | Fichier | Changement |
 |---------|------------|
 | `src/backend/init.sql` | colonne `client_id` + index unique (idempotent) |
 | `src/backend/server.js` | `publicRun()` camelCase, validation `clientId`, insert idempotent |
-| `package.json` / `package-lock.json` | scripts `db:migrate` et `test:runs`, dépendance `expo-constants` |
+| `package.json` / `package-lock.json` | scripts `db:migrate` et `test:stores`, dépendance `expo-constants` |
 | `src/utils/id.js` | nouveau : générateur d'UUID v4 |
 | `src/services/storage.js` | file d'attente (`loadPendingRuns`, `addPendingRun`…) et snapshot (`saveActiveRun`, `loadActiveRun`, `clearActiveRun`) |
 | `src/services/api.js` | URL du backend déduite de l'hôte Metro en dev, log de l'URL utilisée |
@@ -106,20 +119,19 @@ Il n'y a plus d'IP à configurer : en dev, l'app déduit l'IP du PC depuis Metro
 | `src/components/RunControls.js` | boutons Pause / Reprendre + Stop |
 | `src/screens/SettingsScreen.js` | option « Parcours de test (départ ici) », en dev uniquement |
 | `src/screens/HistoryScreen.js` | badge « En attente d'envoi » |
-| `scripts/test-run-store.js` | nouveau : tests du store (`npm run test:runs`) |
+| `src/stores/authStore.js` | session sauvegardée (token + profil), démarrage hors-ligne, déconnexion seulement si le token est rejeté |
+| `scripts/test-stores.js` | nouveau : tests des stores runs + auth (`npm run test:stores`) |
 
 ## Tests effectués
 
 - ✅ Backend sur la vraie DB : 1er `POST` en 201 ; renvoi du même `clientId` en 200 avec le même id ; `clientId` invalide en 400 ; sans `clientId`, deux 201 ; `GET /runs` en camelCase. L'utilisateur de test a été supprimé.
 - ✅ Les UUID générés passent la validation serveur (10 000 tirages, tous uniques).
-- ✅ `npm run test:runs` : 10/10 scénarios du store passent.
+- ✅ `npm run test:stores` : 15/15 scénarios passent. Les 3 tests liés aux bugs d'auth échouent bien avec l'ancien `authStore.js`.
 - ✅ `npx expo export --platform android` : l'app compile entièrement avec Metro (Node 22).
 - ⏳ **Pas encore testé sur téléphone** : suivre le tableau « Scénarios à tester » plus haut.
 
 ## Limites connues / à faire
 
-- **La session n'est pas conservée au redémarrage** (bug préexistant) : `authStore.login()` et `register()` n'appellent pas `persistToken()`, donc il faut se reconnecter après chaque fermeture de l'app. La récupération après crash marche quand même, l'alerte apparaît après la reconnexion.
-- **Pas de mode hors-ligne au lancement** (bug préexistant) : `loadMe()` supprime le token sur n'importe quelle erreur, y compris réseau. Sans backend au démarrage, on retombe sur l'écran de connexion. La file d'attente sert donc surtout aux coupures *pendant* l'utilisation.
 - Après `npm install` avec npm 10, le `package-lock.json` gagne des entrées de peer deps optionnelles. C'est sans effet, mais ça fera du bruit dans le diff si ton coéquipier utilise une autre version de npm.
 - Étape suivante possible : enrichir le modèle (`status`, `ghost_type`, `ghost_ref`, `completed`) pour les classements par parcours.
 
@@ -127,3 +139,4 @@ Il n'y a plus d'IP à configurer : en dev, l'app déduit l'IP du PC depuis Metro
 
 - **2026-11-25 :** création de la branche, correction des 3 bugs, file d'attente hors-ligne idempotente, sauvegarde anti-crash de la course en cours.
 - **2026-11-25 :** pause branchée dans l'UI, fix `buildGhostFromPrefabAsync`, runs en attente liés au compte, URL backend automatique sur téléphone, parcours de test en dev, tests du store (`npm run test:runs`), guide de test Expo.
+- **2026-11-25 :** session conservée au redémarrage, démarrage hors-ligne avec le profil en cache, tests auth ; `test:runs` renommé `test:stores`.

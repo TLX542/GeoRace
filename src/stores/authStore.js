@@ -3,6 +3,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { api, setAuthToken, clearAuthToken } from '../services/api';
 
 const TOKEN_KEY = 'georace:auth_token';
+// Last known profile, so the app can start offline with a saved session.
+const USER_KEY = 'georace:auth_user';
 
 async function persistToken(token) {
   if (token) {
@@ -10,6 +12,39 @@ async function persistToken(token) {
   } else {
     await AsyncStorage.removeItem(TOKEN_KEY);
   }
+}
+
+async function persistUser(user) {
+  if (user) {
+    await AsyncStorage.setItem(USER_KEY, JSON.stringify(user));
+  } else {
+    await AsyncStorage.removeItem(USER_KEY);
+  }
+}
+
+async function loadCachedUser() {
+  try {
+    const raw = await AsyncStorage.getItem(USER_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Saves the session so it survives app restarts. Storage errors are not fatal. */
+async function persistSession(token, user) {
+  try {
+    await persistToken(token);
+    await persistUser(user);
+  } catch (error) {
+    console.warn('[GeoRace] sauvegarde de la session impossible:', error.message);
+  }
+}
+
+// The backend answered that the token is no longer valid (expired, user deleted).
+// Anything else (network error, 5xx) must not log the user out.
+function isAuthRejection(error) {
+  return error.status === 401 || error.status === 403 || error.status === 404;
 }
 
 /**
@@ -52,6 +87,7 @@ export const useAuthStore = create((set, get) => ({
     try {
       const { user, token } = await api.login({ email, password });
       setAuthToken(token);
+      await persistSession(token, user);
       set({ user, token, loading: false, error: null });
       return { ok: true };
     } catch (error) {
@@ -65,6 +101,7 @@ export const useAuthStore = create((set, get) => ({
     try {
       const { user, token } = await api.register({ email, username, password });
       setAuthToken(token);
+      await persistSession(token, user);
       set({ user, token, loading: false, error: null });
       return { ok: true };
     } catch (error) {
@@ -74,7 +111,7 @@ export const useAuthStore = create((set, get) => ({
   },
 
   logout: () => {
-    persistToken(null);
+    persistSession(null, null);
     clearAuthToken();
     set({ user: null, token: null, error: null });
   },
@@ -89,11 +126,25 @@ export const useAuthStore = create((set, get) => ({
     set({ loading: true });
     try {
       const { user } = await api.me();
+      persistUser(user).catch(() => {});
       set({ user, loading: false, error: null });
     } catch (error) {
-      // Token invalid or expired -> drop it so the user is sent back to login.
-      clearAuthToken();
-      set({ user: null, token: null, loading: false, error: null });
+      if (isAuthRejection(error)) {
+        // Token invalid or expired -> drop it so the user is sent back to login.
+        persistSession(null, null);
+        clearAuthToken();
+        set({ user: null, token: null, loading: false, error: null });
+        return;
+      }
+      // Backend unreachable: keep the session and start offline with the
+      // last known profile (runs are queued and synced later).
+      const cached = await loadCachedUser();
+      if (cached) {
+        console.warn('[GeoRace] backend indisponible, session hors-ligne:', error.message);
+        set({ user: cached, loading: false, error: null });
+      } else {
+        set({ loading: false });
+      }
     }
   },
 }));
