@@ -179,6 +179,10 @@ Un joueur enregistre un tracé, qui devient une course qu'il peut ensuite courir
 
 Le recalage est donc séquentiel (~6 requêtes par km, quelques secondes), avec une nouvelle tentative sur 429 et un abandon après 3 échecs d'affilée.
 
+## 9. Carte qui suit le coureur
+
+Pendant une course (décompte compris), y compris pendant l'enregistrement d'un parcours, la carte zoome sur ta position (~400 m de large) et la suit à chaque point GPS. Après le zoom initial, elle garde le niveau de zoom que tu choisis. Faire glisser la carte met le suivi en pause pour regarder ailleurs ; le bouton ⊙ devient bleu, et un appui dessus relance le suivi et re-zoome.
+
 ## Fichiers touchés
 
 | Fichier | Changement |
@@ -196,7 +200,7 @@ Le recalage est donc séquentiel (~6 requêtes par km, quelques secondes), avec 
 | `src/services/mockLocation.js` | nouveau : GPS simulé (dev) |
 | `src/services/location.js` | renvoie la position simulée quand le GPS simulé est actif |
 | `src/components/DevJoystick.js` | nouveau : joystick de test (dev) |
-| `src/components/MapRun.js` | point violet pour la position simulée, `children` pour les overlays, tracé rouge pendant l'enregistrement d'un parcours |
+| `src/components/MapRun.js` | point violet pour la position simulée, `children` pour les overlays, tracé rouge pendant l'enregistrement d'un parcours, suivi du coureur (`follow`) |
 | `src/services/course.js` | nouveau : nettoyage, lissage, rééchantillonnage, checkpoints, construction d'un parcours |
 | `src/services/routing.js` | recalage OSRM `matchTrace` (paquets de 10, séquentiel, 429, abandon) |
 | `src/stores/courseStore.js` | nouveau : parcours du joueur (chargement, création, suppression) |
@@ -233,3 +237,4 @@ Le recalage est donc séquentiel (~6 requêtes par km, quelques secondes), avec 
 - **2026-11-25 :** dépendances alignées sur Expo SDK 58 (React Native 0.88.1) pour corriger le « version mismatch » dans Expo Go.
 - **2026-11-25 :** joystick de test (GPS simulé, dev uniquement) avec vitesse et « Aller au départ ».
 - **2026-11-25 :** création de parcours (enregistrement avec checkpoints manuels et automatiques, arrivée obligatoire, nettoyage et lissage du GPS, recalage sur les chemins via OSRM), « Mes parcours », course sur un parcours, table `courses`.
+- **2026-11-25 :** la carte zoome sur le coureur et le suit pendant une course (pause en faisant glisser, ⊙ pour reprendre).

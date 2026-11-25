@@ -288,6 +288,7 @@ export default function RunScreen() {
         ghostPosition={ghostPosition}
         checkpoints={activeCheckpoints}
         trailPoints={recordingCourse && isRunning ? points : null}
+        follow={isRunning || starting}
         lastLocation={lastLocation || simulatedPosition || userLocation}
         simulatedPosition={simulatedPosition}
       >
