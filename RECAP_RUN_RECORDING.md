@@ -104,13 +104,35 @@ Il n'y a plus d'IP à configurer : en dev, l'app déduit l'IP du PC depuis Metro
 
 Avec un token expiré (7 jours) pendant une période hors-ligne, l'envoi de la file renvoie 401 : les runs restent en attente. Au lancement suivant avec le backend joignable, `loadMe()` déconnecte, et les runs sont envoyés après la reconnexion du même compte.
 
+## 6. Dépendances alignées sur Expo SDK 58
+
+Expo Go plantait avec « React Native version mismatch » : JavaScript en 0.87.1, natif en 0.88.0. Le `package.json` fixait `react-native ~0.87.0`, alors que SDK 58 attend 0.88.1. Toutes les dépendances ont été alignées avec `npx expo install --fix`, et `npx expo install --check` répond maintenant « Dependencies are up to date ».
+
+| Paquet | Avant | Après |
+|--------|-------|-------|
+| `expo` | ~58.0.0 (58.0.23 installé) | ~58.0.26 |
+| `react` | 19.2.3 | 19.3.0 |
+| `react-native` | ~0.87.0 | 0.88.1 |
+| `react-native-reanimated` | ~4.2.2 | 4.7.1 |
+| `react-native-worklets` | ^0.7.4 | 0.13.0 |
+| `react-native-screens` | ~4.24.0 | ~4.30.1 |
+| `react-native-safe-area-context` | 5.7.0 | ~5.11.1 |
+| `react-native-gesture-handler` | ^3.5.0 | ~3.3.0 (version attendue par SDK 58) |
+| `@expo/vector-icons` | ^14.1.0 | ^15.0.2 |
+| `expo-location` / `expo-status-bar` | ~58.0.0 | ~58.0.22 / ~58.0.5 |
+
+`app.json` : Expo a ajouté le plugin `expo-status-bar` dans `plugins`.
+
+⚠️ Après le merge, ton coéquipier doit refaire `npm install` (avec Node ≥ 22.13).
+
 ## Fichiers touchés
 
 | Fichier | Changement |
 |---------|------------|
 | `src/backend/init.sql` | colonne `client_id` + index unique (idempotent) |
 | `src/backend/server.js` | `publicRun()` camelCase, validation `clientId`, insert idempotent |
-| `package.json` / `package-lock.json` | scripts `db:migrate` et `test:stores`, dépendance `expo-constants` |
+| `package.json` / `package-lock.json` | scripts `db:migrate` et `test:stores`, dépendance `expo-constants`, dépendances alignées sur SDK 58 |
+| `app.json` | plugin `expo-status-bar` |
 | `src/utils/id.js` | nouveau : générateur d'UUID v4 |
 | `src/services/storage.js` | file d'attente (`loadPendingRuns`, `addPendingRun`…) et snapshot (`saveActiveRun`, `loadActiveRun`, `clearActiveRun`) |
 | `src/services/api.js` | URL du backend déduite de l'hôte Metro en dev, log de l'URL utilisée |
@@ -127,7 +149,7 @@ Avec un token expiré (7 jours) pendant une période hors-ligne, l'envoi de la f
 - ✅ Backend sur la vraie DB : 1er `POST` en 201 ; renvoi du même `clientId` en 200 avec le même id ; `clientId` invalide en 400 ; sans `clientId`, deux 201 ; `GET /runs` en camelCase. L'utilisateur de test a été supprimé.
 - ✅ Les UUID générés passent la validation serveur (10 000 tirages, tous uniques).
 - ✅ `npm run test:stores` : 15/15 scénarios passent. Les 3 tests liés aux bugs d'auth échouent bien avec l'ancien `authStore.js`.
-- ✅ `npx expo export --platform android` : l'app compile entièrement avec Metro (Node 22).
+- ✅ `npx expo export` : l'app compile entièrement avec Metro (Android avant l'alignement des deps, iOS après, avec Node 22).
 - ⏳ **Pas encore testé sur téléphone** : suivre le tableau « Scénarios à tester » plus haut.
 
 ## Limites connues / à faire
@@ -140,3 +162,4 @@ Avec un token expiré (7 jours) pendant une période hors-ligne, l'envoi de la f
 - **2026-11-25 :** création de la branche, correction des 3 bugs, file d'attente hors-ligne idempotente, sauvegarde anti-crash de la course en cours.
 - **2026-11-25 :** pause branchée dans l'UI, fix `buildGhostFromPrefabAsync`, runs en attente liés au compte, URL backend automatique sur téléphone, parcours de test en dev, tests du store (`npm run test:runs`), guide de test Expo.
 - **2026-11-25 :** session conservée au redémarrage, démarrage hors-ligne avec le profil en cache, tests auth ; `test:runs` renommé `test:stores`.
+- **2026-11-25 :** dépendances alignées sur Expo SDK 58 (React Native 0.88.1) pour corriger le « version mismatch » dans Expo Go.
