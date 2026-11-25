@@ -14,6 +14,8 @@ import {
 import { buildGhostFromDummy, buildGhostFromPrefab, buildGhostFromPrefabAsync, buildGhostFromRun, ghostTimeAtCheckpoint } from '../services/ghost';
 import { uuidv4 } from '../utils/id';
 import { useAuthStore } from './authStore';
+import { useCourseStore } from './courseStore';
+import { MIN_CHECKPOINT_GAP_M } from '../services/course';
 
 function currentUserId() {
   return useAuthStore.getState().user?.id ?? null;
@@ -119,13 +121,16 @@ function makePoint(location, startTime, pausedMs) {
     lat: location.coords.latitude,
     lng: location.coords.longitude,
     t: Math.max(0, Date.now() - startTime - (pausedMs || 0)),
+    // GPS accuracy (m), used to clean the track when it becomes a course
+    acc: location.coords.accuracy ?? null,
   };
 }
 
 export function buildCheckpoints(ghostRun, count = 4) {
   // If the ghost run was built from explicit checkpoints, use them directly
   if (ghostRun?.checkpoints?.length) {
-    return ghostRun.checkpoints.map((cp) => ({ lat: cp.lat, lng: cp.lng, reached: false }));
+    // ghostT: ghost time at this checkpoint when known (courses), robust to loops
+    return ghostRun.checkpoints.map((cp) => ({ lat: cp.lat, lng: cp.lng, ghostT: cp.t, reached: false }));
   }
 
   const points = ghostRun?.points;
@@ -219,6 +224,9 @@ export const useRunStore = create((set, get) => {
       checkpoints: state.checkpoints,
       ghostRun: state.ghostRun,
       startCoord: state.startCoord,
+      recordingCourse: state.recordingCourse,
+      courseCheckpoints: state.courseCheckpoints,
+      activeCourseId: state.activeCourseId,
       savedAt: Date.now(),
     }).catch((err) => console.warn('[GeoRace] snapshot du run impossible:', err.message));
   }
@@ -257,7 +265,7 @@ export const useRunStore = create((set, get) => {
       const d = distanceMeters({ lat: nextPoint.lat, lng: nextPoint.lng }, cp);
       if (d <= CHECKPOINT_RADIUS_METERS) {
         const playerTimeMs = nextPoint.t;
-        const ghostTimeMs = ghostTimeAtCheckpoint(ghostRun, cp);
+        const ghostTimeMs = cp.ghostT ?? ghostTimeAtCheckpoint(ghostRun, cp);
         const deltaMs = playerTimeMs - ghostTimeMs;
         lastCrossed = { idx, playerTimeMs, ghostTimeMs, deltaMs };
         return { ...cp, reached: true, reachedAt: Date.now(), playerTimeMs, ghostTimeMs, deltaMs };
@@ -306,6 +314,7 @@ export const useRunStore = create((set, get) => {
       distanceM: totalDistanceM,
       points: state.points,
       raceResults,
+      courseId: state.activeCourseId || undefined,
     };
 
     await persistRun(run);
@@ -381,7 +390,9 @@ export const useRunStore = create((set, get) => {
         if (!lastPoint) {
           const coord = { lat: nextPoint.lat, lng: nextPoint.lng };
           const nextGhost =
-            !state.ghostRun && state.ghostMode === 'dummy' ? buildGhostFromDummy(coord) : state.ghostRun;
+            !state.ghostRun && state.ghostMode === 'dummy' && !state.recordingCourse
+              ? buildGhostFromDummy(coord)
+              : state.ghostRun;
           const updatedCheckpoints =
             state.checkpoints.length === 0 ? buildCheckpoints(nextGhost) : state.checkpoints;
           set({
@@ -490,6 +501,14 @@ export const useRunStore = create((set, get) => {
     lastCrossedCheckpoint: null,
     // Snapshot of a run interrupted by an app crash/kill, found on launch
     recoverableRun: null,
+    // Course creation: recording a track (no ghost), checkpoints dropped
+    // manually during it ({lat, lng, t}), and the finished recording waiting
+    // to be turned into a course ({run, manualCheckpoints}, see CourseDraftModal)
+    recordingCourse: false,
+    courseCheckpoints: [],
+    courseDraftSource: null,
+    // Course being raced (ghostMode 'course:<id>'), saved on the run
+    activeCourseId: null,
 
     async init() {
       const state = get();
@@ -505,16 +524,20 @@ export const useRunStore = create((set, get) => {
       const snapshot = get().recoverableRun;
       if (!snapshot) return;
       set({ recoverableRun: null });
-      await persistRun({
+      const run = {
         id: snapshot.clientId,
         clientId: snapshot.clientId,
         startedAt: snapshot.startTime,
         durationMs: snapshot.elapsedMs,
         distanceM: snapshot.distanceM,
         points: snapshot.points,
-      });
+      };
+      await persistRun(run);
       await clearActiveRun();
       await get().reloadRuns();
+      if (snapshot.recordingCourse) {
+        set({ courseDraftSource: { run, manualCheckpoints: snapshot.courseCheckpoints || [] } });
+      }
     },
 
     async discardRecoveredRun() {
@@ -548,6 +571,9 @@ export const useRunStore = create((set, get) => {
         checkpoints: snapshot.checkpoints || [],
         ghostRun: snapshot.ghostRun,
         startCoord: snapshot.startCoord,
+        recordingCourse: !!snapshot.recordingCourse,
+        courseCheckpoints: snapshot.courseCheckpoints || [],
+        activeCourseId: snapshot.activeCourseId || null,
         lastLocation: lastPoint ? { lat: lastPoint.lat, lng: lastPoint.lng, accuracy: null, speed: null } : null,
         lastUpdateMs: null,
         skipNextDistance: false,
@@ -580,7 +606,12 @@ export const useRunStore = create((set, get) => {
       set({ raceFinished: false, raceResults: null });
     },
 
-    async startRun() {
+    /**
+     * @param {{recordCourse?: boolean}} options - recordCourse: record a track
+     *        to create a course (no ghost, no start point to reach)
+     */
+    async startRun(options = {}) {
+      const recordCourse = !!options.recordCourse;
       if (get().isRunning || get().starting) return { ok: true };
       const permOk = await ensureLocationPermissions();
       if (!permOk) return { ok: false, error: 'permission' };
@@ -597,8 +628,16 @@ export const useRunStore = create((set, get) => {
         : null;
 
       let ghostRun = null;
+      let activeCourseId = null;
       const mode = get().ghostMode;
-      if (mode === 'last' && get().lastRun) {
+      if (recordCourse) {
+        // Free recording: no ghost, no checkpoints
+      } else if (mode.startsWith('course:')) {
+        const course = useCourseStore.getState().getCourse(mode.replace('course:', ''));
+        if (!course) return { ok: false, error: 'course_missing' };
+        ghostRun = buildGhostFromRun(course);
+        activeCourseId = course.id;
+      } else if (mode === 'last' && get().lastRun) {
         ghostRun = buildGhostFromRun(get().lastRun);
       } else if (mode === 'dummy') {
         ghostRun = startCoord ? buildGhostFromDummy(startCoord) : null;
@@ -610,7 +649,7 @@ export const useRunStore = create((set, get) => {
         ghostRun = await buildGhostFromPrefabAsync(prefabWithPace, startCoord);
       }
 
-      if (!ghostRun && startCoord) {
+      if (!ghostRun && startCoord && !recordCourse) {
         ghostRun = buildGhostFromDummy(startCoord);
       }
 
@@ -640,6 +679,9 @@ export const useRunStore = create((set, get) => {
         checkpoints,
         isRunning: false,
         isPaused: false,
+        recordingCourse: recordCourse,
+        courseCheckpoints: [],
+        activeCourseId,
         startTime: null,
         elapsedMs: 0,
         distanceM: 0,
@@ -779,6 +821,9 @@ export const useRunStore = create((set, get) => {
           starting: false,
           startCountdown: 0,
           startCountdownTimerId: null,
+          recordingCourse: false,
+          courseCheckpoints: [],
+          activeCourseId: null,
         });
         return null;
       }
@@ -810,9 +855,39 @@ export const useRunStore = create((set, get) => {
         pausedMs: 0,
         pauseStartedAt: null,
         skipNextDistance: false,
+        recordingCourse: false,
+        courseCheckpoints: [],
+        activeCourseId: null,
+        // A course recording opens the "create course" screen
+        courseDraftSource: state.recordingCourse
+          ? { run, manualCheckpoints: state.courseCheckpoints }
+          : get().courseDraftSource,
       });
 
       return run;
+    },
+
+    /** Drops a course checkpoint at the current position while recording a course. */
+    dropCourseCheckpoint() {
+      const state = get();
+      if (!state.recordingCourse || !state.isRunning || state.isPaused) return { ok: false, error: 'not_recording' };
+      const last = state.points[state.points.length - 1];
+      if (!last) return { ok: false, error: 'no_position' };
+      const previous = state.courseCheckpoints[state.courseCheckpoints.length - 1];
+      if (previous && distanceMeters(previous, last) < MIN_CHECKPOINT_GAP_M) {
+        return { ok: false, error: 'too_close' };
+      }
+      set({ courseCheckpoints: [...state.courseCheckpoints, { lat: last.lat, lng: last.lng, t: last.t }] });
+      return { ok: true };
+    },
+
+    /** Opens the "create course" screen from an existing run (History). */
+    openCourseDraft(run) {
+      set({ courseDraftSource: { run, manualCheckpoints: [] } });
+    },
+
+    closeCourseDraft() {
+      set({ courseDraftSource: null });
     },
 
     async reloadRuns() {

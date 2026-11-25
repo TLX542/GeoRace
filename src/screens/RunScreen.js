@@ -11,6 +11,7 @@ import ResultsModal from '../components/ResultsModal';
 import DevJoystick from '../components/DevJoystick';
 import { subscribeMockLocation } from '../services/mockLocation';
 import { useRunStore, buildCheckpoints } from '../stores/runStore';
+import { useCourseStore } from '../stores/courseStore';
 import { ghostDistanceAtTime, ghostPositionAtTime, ghostTimeAtDistance, buildGhostFromDummy, buildGhostFromPrefab, buildGhostFromPrefabAsync, buildGhostFromRun } from '../services/ghost';
 import { PREFAB_GHOSTS } from '../data/prefab-ghosts';
 import { ensureLocationPermissions, getCurrentLocation, getLastKnownLocation } from '../services/location';
@@ -41,6 +42,11 @@ export default function RunScreen() {
   const raceFinished = useRunStore((s) => s.raceFinished);
   const raceResults = useRunStore((s) => s.raceResults);
   const lastCrossedCheckpoint = useRunStore((s) => s.lastCrossedCheckpoint);
+  const recordingCourse = useRunStore((s) => s.recordingCourse);
+  const courseCheckpoints = useRunStore((s) => s.courseCheckpoints);
+  const dropCourseCheckpoint = useRunStore((s) => s.dropCourseCheckpoint);
+  const courses = useCourseStore((s) => s.courses);
+  const loadCourses = useCourseStore((s) => s.loadCourses);
   const recoverableRun = useRunStore((s) => s.recoverableRun);
   const resumeRecoveredRun = useRunStore((s) => s.resumeRecoveredRun);
   const saveRecoveredRun = useRunStore((s) => s.saveRecoveredRun);
@@ -58,7 +64,8 @@ export default function RunScreen() {
 
   useEffect(() => {
     init();
-  }, [init]);
+    loadCourses();
+  }, [init, loadCourses]);
 
   // A run was interrupted (app crash / kill): offer to resume, save or discard it
   useEffect(() => {
@@ -112,6 +119,13 @@ export default function RunScreen() {
       // while the new preview is being built.
       if (!cancelled) setPreviewGhost(null);
       if (!cancelled) setPreviewCoord(null);
+      if (ghostMode.startsWith('course:')) {
+        const course = courses.find((c) => `course:${c.id}` === ghostMode);
+        if (!cancelled) setPreviewGhost(course ? buildGhostFromRun(course) : null);
+        if (wasRefreshing) setRefreshPreview(false);
+        return;
+      }
+
       if (ghostMode === 'last' && lastRun) {
         const preview = buildGhostFromRun(lastRun);
         if (!cancelled) setPreviewGhost(preview);
@@ -168,7 +182,7 @@ export default function RunScreen() {
     };
     // mockEnabled: rebuild the preview (e.g. test route "départ ici") from the
     // simulated position when the dev joystick is toggled
-  }, [ghostMode, lastRun, isRunning, mockEnabled]);
+  }, [ghostMode, lastRun, isRunning, mockEnabled, courses]);
 
   useEffect(() => {
     if (!__DEV__) return undefined;
@@ -205,13 +219,20 @@ export default function RunScreen() {
     () => (isRunning || starting ? [] : buildCheckpoints(previewGhost)),
     [previewGhost, isRunning, starting]
   );
-  const activeCheckpoints = isRunning || starting ? checkpoints : previewCheckpoints;
+  // While recording a course, show the checkpoints dropped so far (in green)
+  const activeCheckpoints = recordingCourse
+    ? courseCheckpoints.map((cp) => ({ ...cp, reached: true }))
+    : isRunning || starting
+      ? checkpoints
+      : previewCheckpoints;
 
-  const handleStart = async () => {
-    const result = await startRun();
+  const handleStart = async (options) => {
+    const result = await startRun(options);
     if (!result.ok) {
       if (result.error === 'not_at_start') {
         Alert.alert('GPS', 'Move to the start point to begin the race.');
+      } else if (result.error === 'course_missing') {
+        Alert.alert('Parcours', 'Ce parcours est introuvable. Choisis-en un autre dans Settings.');
       } else {
         const message =
           result.error === 'permission'
@@ -219,6 +240,27 @@ export default function RunScreen() {
             : "GPS indisponible. Active le service de localisation et reessaie.";
         Alert.alert('GPS', message);
       }
+    }
+  };
+
+  const handleRecordCourse = () => {
+    Alert.alert(
+      'Créer un parcours',
+      "Cours le tracé que tu veux transformer en parcours. Le départ et l'arrivée sont le début et la fin de ton enregistrement. Appuie sur « Checkpoint » pour en poser un là où tu es ; d'autres seront ajoutés automatiquement dans les virages.",
+      [
+        { text: 'Annuler', style: 'cancel' },
+        { text: 'Commencer', onPress: () => handleStart({ recordCourse: true }) },
+      ]
+    );
+  };
+
+  const handleDropCheckpoint = () => {
+    const result = dropCourseCheckpoint();
+    if (result.ok) return;
+    if (result.error === 'too_close') {
+      Alert.alert('Checkpoint', 'Trop proche du checkpoint précédent. Avance un peu avant d\'en poser un autre.');
+    } else if (result.error === 'no_position') {
+      Alert.alert('Checkpoint', 'Pas encore de position GPS, réessaie dans un instant.');
     }
   };
 
@@ -245,6 +287,7 @@ export default function RunScreen() {
         ghostPoints={activeGhost?.points}
         ghostPosition={ghostPosition}
         checkpoints={activeCheckpoints}
+        trailPoints={recordingCourse && isRunning ? points : null}
         lastLocation={lastLocation || simulatedPosition || userLocation}
         simulatedPosition={simulatedPosition}
       >
@@ -264,10 +307,14 @@ export default function RunScreen() {
         isPaused={isPaused}
         distanceM={distanceM}
         elapsedMs={elapsedMs}
-        onStart={handleStart}
+        onStart={() => handleStart()}
         onStop={handleStop}
         onPause={handlePause}
         onResume={handleResume}
+        onRecordCourse={handleRecordCourse}
+        onDropCheckpoint={handleDropCheckpoint}
+        recordingCourse={recordingCourse}
+        courseCheckpointCount={courseCheckpoints.length}
         starting={starting}
         startCountdown={startCountdown}
         bottomInset={3}

@@ -12,10 +12,11 @@ Branche temporaire pour fiabiliser l'enregistrement des runs. Partie de `backend
 npm run test:stores
 ```
 
-Ce script charge les vrais `runStore.js`, `storage.js` et `authStore.js`, avec AsyncStorage en mémoire, un faux serveur qu'on peut couper et un faux compte connecté. Il couvre 20 scénarios :
+Ce script charge les vrais `runStore.js`, `storage.js` et `authStore.js`, avec AsyncStorage en mémoire, un faux serveur qu'on peut couper et un faux compte connecté. Il couvre 29 scénarios :
 - runs : file hors-ligne, renvoi sans doublon, changement de compte, 400, récupération après crash (Reprendre / Enregistrer / Supprimer) ;
 - auth : session gardée au redémarrage, démarrage sans backend, token rejeté, déconnexion ;
-- GPS simulé : bascule réel/simulé, déplacement au joystick, vitesse x20, téléportation.
+- GPS simulé : bascule réel/simulé, déplacement au joystick, vitesse x20, téléportation ;
+- parcours : nettoyage et lissage du GPS, placement des checkpoints, recalage OSRM (limites du serveur, 429, serveur coupé), et un scénario complet : enregistrer une boucle au GPS simulé → créer le parcours → le courir, avec une course qui ne se termine qu'à l'arrivée.
 
 ### Sur l'appli Expo (téléphone)
 
@@ -31,7 +32,7 @@ Ce script charge les vrais `runStore.js`, `storage.js` et `authStore.js`, avec A
 ```bash
 # Terminal 1 : DB + backend
 npm run db:up
-npm run db:migrate   # ⚠️ une fois : ajoute runs.client_id sur une DB existante
+npm run db:migrate   # ⚠️ ajoute runs.client_id, runs.course_id et la table courses sur une DB existante
 npm run backend:start
 
 # Terminal 2 : app
@@ -61,6 +62,10 @@ Le GPS simulé ne peut pas être activé ou désactivé pendant une course : la 
 | Crash | Start → attendre **plus de 15 s** (5 s de décompte + 10 s pour le 1er snapshot) → fermer Expo Go depuis les apps récentes → rouvrir le projet | Alerte « Course interrompue » avec Supprimer / Enregistrer / Reprendre |
 | Session | Se connecter → fermer Expo Go → rouvrir le projet | Toujours connecté, pas d'écran de login |
 | Démarrage hors-ligne | Ctrl+C sur le backend → fermer Expo Go → rouvrir le projet | Toujours connecté, l'app s'ouvre ; les runs partent en attente |
+| Créer un parcours | GPS simulé ON → « Créer un parcours » → Commencer → se déplacer au joystick (x5) en tournant → « Checkpoint » une ou deux fois → « Terminer » | Écran « Nouveau parcours » : tracé bleu recalé, départ vert, checkpoints violets (à la main) et orange (auto), arrivée noire → nom → « Créer le parcours » |
+| Courir son parcours | Après la création (le parcours est sélectionné) → « Aller au départ » → Start → suivre le tracé | Les checkpoints s'enchaînent dans l'ordre ; la course ne se termine qu'à l'arrivée |
+| Parcours depuis l'Historique | Historique → appuyer sur un run → « Créer un parcours » | Même écran « Nouveau parcours » |
+| Mes parcours | Settings → « Mes parcours » | Liste des parcours ; appui = sélectionner, appui long = supprimer |
 | Compte | Mettre un run en attente (hors-ligne) → se déconnecter → se connecter avec un autre compte → relancer le backend | Le 2e compte ne voit ni n'envoie le run du 1er |
 
 `db:migrate` rejoue `src/backend/init.sql`, qui est idempotent. Ça ne casse rien sur une DB déjà à jour.
@@ -143,41 +148,82 @@ Disponible uniquement en dev (`__DEV__`), absent des builds de production.
 - `src/components/DevJoystick.js` : bouton ON/OFF, joystick, vitesse, « Aller au départ ».
 - `MapRun` affiche un point violet pour la position simulée et masque le point bleu du vrai GPS.
 
+## 8. Création de parcours (courses)
+
+Un joueur enregistre un tracé, qui devient une course qu'il peut ensuite courir contre son propre ghost. Les parcours sont **privés** : seul leur créateur les voit.
+
+**Deux façons de créer un parcours :**
+- **Écran Run → « Créer un parcours » :** on court le tracé. Le bouton **« Checkpoint »** pose un checkpoint à la position actuelle, et un bandeau rouge indique le nombre de checkpoints posés. **« Terminer »** ouvre l'écran « Nouveau parcours ». Le run est aussi enregistré comme un run normal.
+- **Historique → appuyer sur un run → « Créer un parcours ».**
+
+**Construction du parcours** (`src/services/course.js`) :
+1. **Nettoyage :** retrait des points avec une précision GPS au-delà de 30 m (la précision est maintenant enregistrée sur chaque point, champ `acc`) et des sauts au-delà de 43 km/h. Un saut suivi de 3 points cohérents est accepté : c'est un vrai déplacement, par exemple après une pause.
+2. **Lissage :** moyenne glissante sur ±5 s, qui supprime le zigzag du GPS. Sans ça, la distance était gonflée et le recalage faisait des allers-retours (914 m mesurés pour une rue de 494 m pendant les tests).
+3. **Rééchantillonnage :** un point tous les 5 m.
+4. **Recalage sur les chemins piétons** (OSRM map matching, `matchTrace` dans `routing.js`), pour que le parcours suive les rues au lieu de traverser les bâtiments à cause de la dérive GPS. On envoie un point tous les 20 m, et c'est la géométrie des rues renvoyée par OSRM qui remplace le tracé ; les temps sont interpolés le long des rues. Un paquet avec une confiance inférieure à 0,3 garde le tracé enregistré (le joueur était hors des chemins connus d'OSM). En cas d'échec complet (hors-ligne, serveur coupé), le tracé reste nettoyé et lissé, et l'écran le signale.
+5. **Checkpoints :**
+   - **Départ** = 1er point, **arrivée** = dernier point. Les checkpoints se franchissent dans l'ordre, donc **la course ne se termine qu'en passant l'arrivée**, y compris pour une boucle où départ et arrivée sont au même endroit.
+   - **Posés à la main** : rattachés au tracé par leur horodatage, ce qui reste juste même si le tracé repasse au même endroit.
+   - **Automatiques**, pour atteindre environ 1 checkpoint tous les 250 m : d'abord dans les virages de plus de 35° les plus marqués (angle mesuré sur 20 m de chaque côté), puis au milieu des plus longs segments si le parcours est trop droit.
+   - Jamais deux checkpoints à moins de 60 m ; 50 checkpoints maximum.
+6. Un parcours de moins de 100 m est refusé.
+
+**Courir un parcours :** le parcours créé est sélectionné automatiquement (on peut le changer dans Settings → « Mes parcours »). Le ghost est le créateur lui-même, à son rythme d'enregistrement. Chaque checkpoint garde le temps du ghost à ce point (`t`), ce qui donne des écarts justes même sur une boucle. Le run est lié au parcours (`runs.course_id`), ce qui servira pour de futurs classements.
+
+**Backend :** table `courses` (privée), routes `POST/GET /courses`, `GET/DELETE /courses/:id`, et colonne `runs.course_id` (seulement si le parcours appartient au joueur ; remise à null si le parcours est supprimé).
+
+**Le serveur OSRM public a des limites strictes**, découvertes pendant les tests :
+- **10 points maximum par requête** (`TooBig` au-delà) ;
+- **une requête à la fois** (429 sinon) ;
+- un **blocage temporaire de l'IP** si on le sollicite trop.
+
+Le recalage est donc séquentiel (~6 requêtes par km, quelques secondes), avec une nouvelle tentative sur 429 et un abandon après 3 échecs d'affilée.
+
 ## Fichiers touchés
 
 | Fichier | Changement |
 |---------|------------|
-| `src/backend/init.sql` | colonne `client_id` + index unique (idempotent) |
-| `src/backend/server.js` | `publicRun()` camelCase, validation `clientId`, insert idempotent |
+| `src/backend/init.sql` | colonne `client_id` + index unique, table `courses`, colonne `runs.course_id` (idempotent) |
+| `src/backend/server.js` | `publicRun()` camelCase, validation `clientId`, insert idempotent, routes `/courses`, `courseId` sur les runs |
 | `package.json` / `package-lock.json` | scripts `db:migrate` et `test:stores`, dépendance `expo-constants`, dépendances alignées sur SDK 58 |
 | `app.json` | plugin `expo-status-bar` |
 | `src/utils/id.js` | nouveau : générateur d'UUID v4 |
 | `src/services/storage.js` | file d'attente (`loadPendingRuns`, `addPendingRun`…) et snapshot (`saveActiveRun`, `loadActiveRun`, `clearActiveRun`) |
-| `src/services/api.js` | URL du backend déduite de l'hôte Metro en dev, log de l'URL utilisée |
-| `src/stores/runStore.js` | `syncPendingRuns`, `loadRuns`, `clientId` par course, snapshot dans le timer, `saveRecoveredRun`, `resumeRecoveredRun`, `discardRecoveredRun`, fix `get().reloadRuns()`, runs en attente liés au compte (`userId`) |
-| `src/screens/RunScreen.js` | alerte « Course interrompue », pause branchée, fix `buildGhostFromPrefabAsync`, joystick de test |
-| `src/components/RunControls.js` | boutons Pause / Reprendre + Stop |
+| `src/services/api.js` | URL du backend déduite de l'hôte Metro en dev, log de l'URL utilisée, appels `/courses` |
+| `src/stores/runStore.js` | `syncPendingRuns`, `loadRuns`, `clientId` par course, snapshot dans le timer, `saveRecoveredRun`, `resumeRecoveredRun`, `discardRecoveredRun`, fix `get().reloadRuns()`, runs en attente liés au compte (`userId`), enregistrement de parcours (`startRun({recordCourse})`, `dropCourseCheckpoint`, `courseDraftSource`), course sur un parcours (`course:<id>`, `ghostT`, `courseId`), précision GPS `acc` sur les points |
+| `src/screens/RunScreen.js` | alerte « Course interrompue », pause branchée, fix `buildGhostFromPrefabAsync`, joystick de test, « Créer un parcours », preview des parcours |
+| `src/components/RunControls.js` | boutons Pause / Reprendre + Stop, « Créer un parcours », « Checkpoint », « Terminer », bandeau d'enregistrement |
 | `src/services/mockLocation.js` | nouveau : GPS simulé (dev) |
 | `src/services/location.js` | renvoie la position simulée quand le GPS simulé est actif |
 | `src/components/DevJoystick.js` | nouveau : joystick de test (dev) |
-| `src/components/MapRun.js` | point violet pour la position simulée, `children` pour les overlays |
-| `src/screens/SettingsScreen.js` | option « Parcours de test (départ ici) », en dev uniquement |
-| `src/screens/HistoryScreen.js` | badge « En attente d'envoi » |
+| `src/components/MapRun.js` | point violet pour la position simulée, `children` pour les overlays, tracé rouge pendant l'enregistrement d'un parcours |
+| `src/services/course.js` | nouveau : nettoyage, lissage, rééchantillonnage, checkpoints, construction d'un parcours |
+| `src/services/routing.js` | recalage OSRM `matchTrace` (paquets de 10, séquentiel, 429, abandon) |
+| `src/stores/courseStore.js` | nouveau : parcours du joueur (chargement, création, suppression) |
+| `src/components/CourseDraftModal.js` | nouveau : écran « Nouveau parcours » (carte, légende, nom, création) |
+| `App.js` | monte `CourseDraftModal` une seule fois pour toute l'app |
+| `src/screens/SettingsScreen.js` | option « Parcours de test (départ ici) » (dev), section « Mes parcours » (sélection, suppression), page scrollable |
+| `src/screens/HistoryScreen.js` | badge « En attente d'envoi », appui sur un run → « Créer un parcours » |
 | `src/stores/authStore.js` | session sauvegardée (token + profil), démarrage hors-ligne, déconnexion seulement si le token est rejeté |
-| `scripts/test-stores.js` | nouveau : tests runs + auth + GPS simulé (`npm run test:stores`) |
+| `scripts/test-stores.js` | nouveau : tests runs + auth + GPS simulé + parcours (`npm run test:stores`) |
 
 ## Tests effectués
 
 - ✅ Backend sur la vraie DB : 1er `POST` en 201 ; renvoi du même `clientId` en 200 avec le même id ; `clientId` invalide en 400 ; sans `clientId`, deux 201 ; `GET /runs` en camelCase. L'utilisateur de test a été supprimé.
 - ✅ Les UUID générés passent la validation serveur (10 000 tirages, tous uniques).
-- ✅ `npm run test:stores` : 20/20 scénarios passent. Les 3 tests liés aux bugs d'auth échouent bien avec l'ancien `authStore.js`.
+- ✅ `npm run test:stores` : 29/29 scénarios passent.
+- ✅ Routes `/courses` testées sur la vraie DB : création, validation (nom, au moins 2 checkpoints), isolation entre comptes (404 pour un autre compte), `courseId` d'un run ignoré si le parcours appartient à un autre compte, remis à null à la suppression du parcours. Utilisateurs de test supprimés.
+- ✅ Recalage sur le vrai serveur OSRM, tracé de la rue autour d'Epitech Nancy avec ±8 m de bruit : paquets acceptés avec une confiance de 0,85 à 0,98. Écart à la rue p50 de 1,6 m → 1,1 m, longueur 462 m pour 494 m réels (contre 1 226 m sans lissage). Validation interrompue quand le serveur a bloqué mon IP : **à revérifier sur téléphone**. Les 3 tests liés aux bugs d'auth échouent bien avec l'ancien `authStore.js`.
 - ✅ `npx expo export` : l'app compile entièrement avec Metro (Android avant l'alignement des deps, iOS après, avec Node 22).
 - ⏳ **Pas encore testé sur téléphone** : suivre le tableau « Scénarios à tester » plus haut.
 
 ## Limites connues / à faire
 
 - Après `npm install` avec npm 10, le `package-lock.json` gagne des entrées de peer deps optionnelles. C'est sans effet, mais ça fera du bruit dans le diff si ton coéquipier utilise une autre version de npm.
-- Étape suivante possible : enrichir le modèle (`status`, `ghost_type`, `ghost_ref`, `completed`) pour les classements par parcours.
+- **Serveur OSRM public** (`routing.openstreetmap.de`) : il est limité (10 points par requête, 1 requête à la fois) et peut bloquer une IP qui le sollicite trop. Il convient pour le dev, pas pour la production. Il faudra héberger notre propre OSRM : image Docker `osrm/osrm-backend` + profil `foot` + extrait OSM de la Lorraine, ce qui supprime aussi ces limites.
+- **Les parcours ne sont pas en cache hors-ligne :** sans backend au lancement, « Mes parcours » est vide et on ne peut pas courir un parcours créé. Les parcours prefab restent disponibles.
+- **Les checkpoints ne sont pas modifiables après la création** (ni déplacer, ni supprimer). Pour l'instant, il faut recréer le parcours.
+- Classements par parcours possibles grâce à `runs.course_id`.
 
 ## Historique des modifs
 
@@ -186,3 +232,4 @@ Disponible uniquement en dev (`__DEV__`), absent des builds de production.
 - **2026-11-25 :** session conservée au redémarrage, démarrage hors-ligne avec le profil en cache, tests auth ; `test:runs` renommé `test:stores`.
 - **2026-11-25 :** dépendances alignées sur Expo SDK 58 (React Native 0.88.1) pour corriger le « version mismatch » dans Expo Go.
 - **2026-11-25 :** joystick de test (GPS simulé, dev uniquement) avec vitesse et « Aller au départ ».
+- **2026-11-25 :** création de parcours (enregistrement avec checkpoints manuels et automatiques, arrivée obligatoire, nettoyage et lissage du GPS, recalage sur les chemins via OSRM), « Mes parcours », course sur un parcours, table `courses`.

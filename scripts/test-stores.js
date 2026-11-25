@@ -1,5 +1,5 @@
-// Harness: loads the real runStore.js, storage.js, authStore.js and the dev
-// simulated GPS (mockLocation.js + location.js) with mocked RN/Expo deps.
+// Harness: loads the real stores (run, auth, course), storage, ghost, course
+// creation and the dev simulated GPS, with mocked RN/Expo deps, API and fetch.
 // Usage: npm run test:stores   (no app, phone or backend needed)
 const path = require('path');
 const Module = require('module');
@@ -36,6 +36,19 @@ const api = {
   },
 };
 let apiToken = null;
+// Courses API (in-memory backend)
+const serverCourses = [];
+api.postCourse = async (body) => {
+  if (!server.up) throw netErr();
+  const course = { ...body, id: `course-${serverCourses.length + 1}`, createdAt: new Date().toISOString() };
+  serverCourses.unshift(course);
+  return { course };
+};
+api.getCourses = async () => { if (!server.up) throw netErr(); return { courses: [...serverCourses] }; };
+api.deleteCourse = async (id) => { const i = serverCourses.findIndex((c) => c.id === id); serverCourses.splice(i, 1); };
+// OSRM (routing / map matching): offline by default, tests can plug a handler
+let fetchHandler = null;
+global.fetch = async (url) => (fetchHandler ? fetchHandler(url) : { ok: false });
 let user = { id: 'user-A' };
 const mocks = {
   '@react-native-async-storage/async-storage': { __esModule: true, default: AsyncStorage },
@@ -53,13 +66,6 @@ const mocks = {
     clearAuthToken: () => { apiToken = null; },
   },
   [path.join(SRC, 'stores/authStore')]: { useAuthStore: { getState: () => ({ user }) } },
-  [path.join(SRC, 'services/location')]: {
-    ensureLocationPermissions: async () => true,
-    startLocationWatch: async () => ({ remove() {} }),
-    getLastKnownLocation: async () => null,
-  },
-  [path.join(SRC, 'services/ghost')]: {},
-  [path.join(SRC, 'data/prefab-ghosts')]: { PREFAB_GHOSTS: [] },
 };
 
 const origResolve = Module._resolveFilename;
@@ -87,6 +93,7 @@ require.extensions['.js'] = function (mod, filename) {
   mod._compile(out.code, filename);
 };
 console.warn = () => {};
+global.__DEV__ = false;
 
 const { useRunStore } = require(path.join(SRC, 'stores/runStore.js'));
 const store = useRunStore;
@@ -202,6 +209,7 @@ test('crash: "Reprendre" restores the run and counts downtime as pause', async (
   const snap = JSON.parse(mem.get('georace:activeRun'));
   store.setState({ isRunning: false, isPaused: false, points: [], distanceM: 0, recoverableRun: null });
   await store.getState().init();
+  require(path.join(SRC, 'services/mockLocation.js')).enableMockLocation({ lat: 1, lng: 1 });
   const res = await store.getState().resumeRecoveredRun();
   const s = store.getState();
   assert.equal(res.ok, true);
@@ -213,6 +221,7 @@ test('crash: "Reprendre" restores the run and counts downtime as pause', async (
   assert(s.pausedMs >= 0 && s.skipNextDistance === true);
   clearInterval(s.timerId);
   await store.getState().stopRun();
+  require(path.join(SRC, 'services/mockLocation.js')).disableMockLocation();
   assert(!mem.has('georace:activeRun'), 'snapshot cleared after stop');
 });
 
@@ -346,6 +355,221 @@ test('gps simulé: off again -> back to real GPS, listeners told', async () => {
   sub.remove();
   assert(gotNull);
   assert.equal((await realLocation.getLastKnownLocation()).real, true);
+});
+
+// ---- course creation (real course.js / routing.js / courseStore / runStore) ----
+const courseLib = require(path.join(SRC, 'services/course.js'));
+const { useCourseStore } = require(path.join(SRC, 'stores/courseStore.js'));
+const { offsetLatLng } = require(path.join(SRC, 'utils/distance.js'));
+const ORIGIN = { lat: 48.69, lng: 6.18 };
+
+/** Track following legs [[dxMeters, dyMeters], ...] from ORIGIN, a point every `step` m at `speed` m/s. */
+function track(legs, { step = 5, speed = 2.5 } = {}) {
+  const pts = [{ ...ORIGIN, t: 0, acc: 5 }];
+  let pos = { x: 0, y: 0 };
+  for (const [dx, dy] of legs) {
+    const len = Math.hypot(dx, dy);
+    const n = Math.round(len / step);
+    for (let i = 1; i <= n; i++) {
+      const p = offsetLatLng(ORIGIN, pos.x + (dx * i) / n, pos.y + (dy * i) / n);
+      const prev = pts[pts.length - 1];
+      pts.push({ ...p, t: prev.t + Math.round((distanceMeters(prev, p) / speed) * 1000), acc: 5 });
+    }
+    pos = { x: pos.x + dx, y: pos.y + dy };
+  }
+  return pts;
+}
+const along = (pts, cp) => Math.min(...pts.map((p) => distanceMeters(p, cp)));
+
+test('parcours: cleanTrace drops imprecise points and GPS jumps, keeps real relocations', async () => {
+  const pts = track([[100, 0]]);
+  const noisy = pts.slice();
+  noisy.splice(5, 0, { ...offsetLatLng(ORIGIN, 25, 400), t: pts[4].t + 100, acc: 5 }); // jump
+  noisy.splice(10, 0, { ...pts[9], acc: 80 }); // imprecise
+  const clean = courseLib.cleanTrace(noisy);
+  assert.equal(clean.length, pts.length);
+  assert(clean.every((p) => along(pts, p) < 0.01));
+  // after a pause the walker is 500 m away: the new position is accepted after a few points
+  const moved = [...pts.slice(0, 5), ...track([[100, 0]]).map((p) => ({ ...offsetLatLng(p, 0, 500), t: p.t + 60000, acc: 5 }))];
+  assert(courseLib.cleanTrace(moved).length > moved.length - 5);
+});
+
+test('parcours: start = 1st point, finish = last point, ~1 checkpoint / 250 m', async () => {
+  const pts = courseLib.resampleTrace(track([[1000, 0]]));
+  const cps = courseLib.buildCourseCheckpoints(pts);
+  assert.equal(cps[0].kind, 'start');
+  assert.equal(cps[cps.length - 1].kind, 'finish');
+  assert.equal(distanceMeters(cps[0], pts[0]), 0);
+  assert.equal(distanceMeters(cps[cps.length - 1], pts[pts.length - 1]), 0);
+  assert.equal(cps.length, 5);
+  for (let i = 1; i < cps.length; i++) {
+    assert(cps[i].t > cps[i - 1].t, 'ordered along the track');
+    assert(distanceMeters(cps[i], cps[i - 1]) >= courseLib.MIN_CHECKPOINT_GAP_M);
+  }
+});
+
+test('parcours: automatic checkpoints go on the turns', async () => {
+  const pts = courseLib.resampleTrace(track([[300, 0], [0, 300], [300, 0]])); // 2 right angles
+  const cps = courseLib.buildCourseCheckpoints(pts);
+  const corner1 = offsetLatLng(ORIGIN, 300, 0);
+  const corner2 = offsetLatLng(ORIGIN, 300, 300);
+  assert(cps.some((c) => c.kind === 'auto' && distanceMeters(c, corner1) < 15), 'checkpoint on corner 1');
+  assert(cps.some((c) => c.kind === 'auto' && distanceMeters(c, corner2) < 15), 'checkpoint on corner 2');
+});
+
+test('parcours: manual checkpoints are kept, autos stay away from them', async () => {
+  const pts = courseLib.resampleTrace(track([[1000, 0]]));
+  const target = offsetLatLng(ORIGIN, 400, 0);
+  const manualAt = pts.reduce((best, p) => (distanceMeters(p, target) < distanceMeters(best, target) ? p : best));
+  const cps = courseLib.buildCourseCheckpoints(pts, [{ t: manualAt.t }]);
+  const manual = cps.filter((c) => c.kind === 'manual');
+  assert.equal(manual.length, 1);
+  assert(distanceMeters(manual[0], manualAt) < 3);
+  assert(cps.every((c) => c === manual[0] || distanceMeters(c, manual[0]) >= courseLib.MIN_CHECKPOINT_GAP_M));
+});
+
+test('parcours: too short (< 100 m) is refused', async () => {
+  const draft = await courseLib.buildCourseDraft({ points: track([[60, 0]]) }, [], { snap: false });
+  assert.equal(draft.error, 'too_short');
+});
+
+test('parcours: map matching = 10 points max per request, sequential, retry on 429, street geometry', async () => {
+  const pts = track([[1200, 0]]); // 1.2 km -> ~1 point / 20-25 m sent -> 6+ requests of <= 10 points
+  let calls = 0;
+  let inFlight = 0;
+  let maxInFlight = 0;
+  fetchHandler = async (url) => {
+    calls++;
+    inFlight++;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    await sleep(1);
+    inFlight--;
+    const coords = url.split('/foot/')[1].split('?')[0].split(';');
+    assert(coords.length <= 10, `${coords.length} coordinates sent (server limit: 10)`);
+    if (calls === 1) return { ok: false, status: 429 }; // rate limited once
+    const lowConfidence = calls === 4;
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        code: 'Ok',
+        matchings: [{
+          confidence: lowConfidence ? 0.1 : 0.95,
+          // "street" = the sent points, 11 m further north
+          geometry: { coordinates: coords.map((c) => { const [lng, lat] = c.split(',').map(Number); return [lng, lat + 0.0001]; }) },
+        }],
+      }),
+    };
+  };
+  const res = await require(path.join(SRC, 'services/routing.js')).matchTrace(pts);
+  fetchHandler = null;
+  assert.equal(maxInFlight, 1, 'one request at a time');
+  const chunks = calls - 1; // 1 retry after the 429
+  assert(chunks >= 6, `${chunks} chunks`);
+  assert.equal(res.snappedCount, chunks - 1, 'low-confidence chunk not snapped');
+  assert(Math.abs(res.points[0].lat - pts[0].lat - 0.0001) < 1e-9, 'street geometry used');
+  assert.equal(res.points[0].t, 0);
+  assert.equal(res.points[res.points.length - 1].t, pts[pts.length - 1].t, 'times kept up to the finish');
+  assert(res.points.every((p, i) => i === 0 || p.t >= res.points[i - 1].t), 'times increasing');
+  assert(res.points.some((p) => Math.abs(p.lat - ORIGIN.lat) < 1e-9), 'low-confidence chunk keeps the recorded points');
+  // offline -> buildCourseDraft keeps the cleaned track
+  const draft = await courseLib.buildCourseDraft({ points: track([[300, 0]]) });
+  assert.equal(draft.snapped, false);
+  assert(draft.checkpoints.length >= 2);
+});
+
+test('parcours: server down -> gives up after 3 failed requests, keeps the track', async () => {
+  let calls = 0;
+  fetchHandler = async () => { calls++; throw new Error('Network request failed'); };
+  const res = await require(path.join(SRC, 'services/routing.js')).matchTrace(track([[1200, 0]]));
+  fetchHandler = null;
+  assert.equal(res, null);
+  assert.equal(calls, 3);
+});
+
+test('parcours: smoothing removes GPS zigzag (distance not inflated)', async () => {
+  const pts = track([[500, 0]], { step: 3 });
+  const noisy = pts.map((p, i) => ({ ...offsetLatLng(p, 0, i % 2 ? 6 : -6), t: p.t, acc: 8 })); // ±6 m zigzag
+  const len = (a) => a.slice(1).reduce((sum, p, i) => sum + distanceMeters(a[i], p), 0);
+  assert(len(noisy) > 1000, 'raw zigzag doubles the distance');
+  const smoothed = courseLib.smoothTrace(courseLib.cleanTrace(noisy));
+  // worst case (zigzag alternating every point): +100 % -> ~+10 %
+  assert(len(smoothed) < 500 * 1.15, `smoothed distance ${len(smoothed).toFixed(0)} m`);
+});
+
+test('parcours e2e: record a loop (GPS simulé) -> create course -> race it, finish only at the end', async () => {
+  const mockGps = require(path.join(SRC, 'services/mockLocation.js'));
+  const realNow = Date.now;
+  let clock = realNow();
+  const walk = async (pts) => {
+    for (const p of pts) {
+      clock += 2000; // 5 m every 2 s = 2.5 m/s
+      mockGps.setMockPosition(p);
+      await sleep(1);
+    }
+  };
+  try {
+    server.up = true;
+    user = { id: 'user-A' };
+    const loop = track([[150, 0], [0, 150], [-150, 0], [0, -150]]); // 600 m, back to start
+    mockGps.enableMockLocation(ORIGIN);
+    store.setState({ ghostMode: 'prefab:dummy-nancy', recordingCourse: false, isRunning: false, starting: false });
+
+    // 1) record the track
+    assert.equal((await store.getState().startRun({ recordCourse: true })).ok, true);
+    assert.equal(store.getState().ghostRun, null, 'no ghost while recording');
+    await sleep(5300); // countdown (real timers)
+    Date.now = () => clock;
+    assert.equal(store.getState().isRunning, true);
+    const half = Math.floor(loop.length / 2);
+    await walk(loop.slice(1, half));
+    assert.equal(store.getState().dropCourseCheckpoint().ok, true, 'manual checkpoint');
+    assert.equal(store.getState().dropCourseCheckpoint().error, 'too_close');
+    await walk(loop.slice(half));
+    await store.getState().stopRun();
+    const source = store.getState().courseDraftSource;
+    assert(source, 'create-course screen opened');
+    assert.equal(source.manualCheckpoints.length, 1);
+    assert.equal(store.getState().recordingCourse, false);
+
+    // 2) build + save the course
+    const draft = await courseLib.buildCourseDraft(source.run, source.manualCheckpoints);
+    assert(!draft.error, draft.error);
+    assert(Math.abs(draft.distanceM - 600) < 20, `distance ${draft.distanceM}`);
+    assert.equal(draft.checkpoints[0].kind, 'start');
+    assert.equal(draft.checkpoints[draft.checkpoints.length - 1].kind, 'finish');
+    assert(draft.checkpoints.some((c) => c.kind === 'manual'));
+    const course = await useCourseStore.getState().createCourse('Boucle test', draft);
+    store.getState().closeCourseDraft();
+    store.getState().setGhostMode(`course:${course.id}`);
+
+    // 3) race it: must be at the start
+    mockGps.setMockPosition(offsetLatLng(ORIGIN, -100, 0));
+    assert.equal((await store.getState().startRun()).error, 'not_at_start');
+    mockGps.setMockPosition(ORIGIN);
+    Date.now = realNow;
+    assert.equal((await store.getState().startRun()).ok, true);
+    assert.equal(store.getState().checkpoints.length, draft.checkpoints.length);
+    assert(store.getState().checkpoints.every((c) => Number.isFinite(c.ghostT)), 'ghost times from the course');
+    await sleep(5300);
+    clock = realNow();
+    Date.now = () => clock;
+    await walk(loop.slice(1, loop.length - 10));
+    assert.equal(store.getState().raceFinished, false, 'not finished before the finish line');
+    await walk(loop.slice(loop.length - 10));
+    await sleep(50);
+    const s = store.getState();
+    assert.equal(s.raceFinished, true, 'finished at the finish line');
+    assert(s.checkpoints.every((c) => c.reached));
+    const saved = server.runs[server.runs.length - 1];
+    assert.equal(saved.courseId, course.id, 'run linked to the course');
+    assert.equal(saved.raceResults.checkpoints.length, draft.checkpoints.length);
+  } finally {
+    Date.now = realNow;
+    mockGps.disableMockLocation();
+    const st = store.getState();
+    if (st.timerId) clearInterval(st.timerId);
+  }
 });
 
 (async () => {

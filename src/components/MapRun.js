@@ -10,6 +10,7 @@ export default function MapRun({
   lastLocation,
   onRecenter,
   simulatedPosition,
+  trailPoints,
   children,
 }) {
   const mapRef = useRef(null);
@@ -88,6 +89,13 @@ export default function MapRun({
             coordinate={{ latitude: ghostPosition.lat, longitude: ghostPosition.lng }}
             title="Ghost"
             pinColor="#4A90E2"
+          />
+        ) : null}
+        {trailPoints?.length > 1 ? (
+          <Polyline
+            coordinates={trailPoints.map((p) => ({ latitude: p.lat, longitude: p.lng }))}
+            strokeColor="#E74C3C"
+            strokeWidth={4}
           />
         ) : null}
         {checkpoints?.map((cp, idx) => (

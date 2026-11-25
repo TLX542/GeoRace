@@ -76,6 +76,10 @@ export const api = {
   getRuns: () => request('/runs'),
   getRun: (id) => request(`/runs/${id}`),
   deleteRun: (id) => request(`/runs/${id}`, { method: 'DELETE' }),
+  postCourse: (body) =>
+    request('/courses', { method: 'POST', body: JSON.stringify(body) }),
+  getCourses: () => request('/courses'),
+  deleteCourse: (id) => request(`/courses/${id}`, { method: 'DELETE' }),
 };
 
 export default { api, setAuthToken, clearAuthToken };

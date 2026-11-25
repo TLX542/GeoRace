@@ -1,5 +1,5 @@
 import React, { useCallback } from 'react';
-import { FlatList, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, FlatList, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useRunStore } from '../stores/runStore';
 import { formatDuration } from '../utils/time';
@@ -7,6 +7,18 @@ import { formatDuration } from '../utils/time';
 export default function HistoryScreen() {
   const runs = useRunStore((s) => s.runs);
   const reloadRuns = useRunStore((s) => s.reloadRuns);
+  const openCourseDraft = useRunStore((s) => s.openCourseDraft);
+
+  const handlePress = (run) => {
+    if (!run.points || run.points.length < 2) {
+      Alert.alert('Run', "Ce run n'a pas assez de points GPS pour en faire un parcours.");
+      return;
+    }
+    Alert.alert('Run', 'Créer un parcours à partir de ce run ?', [
+      { text: 'Annuler', style: 'cancel' },
+      { text: 'Créer un parcours', onPress: () => openCourseDraft(run) },
+    ]);
+  };
 
   useFocusEffect(
     useCallback(() => {
@@ -23,7 +35,7 @@ export default function HistoryScreen() {
         contentContainerStyle={styles.list}
         ListEmptyComponent={<Text style={styles.empty}>Aucun run enregistré.</Text>}
         renderItem={({ item }) => (
-          <TouchableOpacity style={styles.card} activeOpacity={0.8}>
+          <TouchableOpacity style={styles.card} activeOpacity={0.8} onPress={() => handlePress(item)}>
             <Text style={styles.cardTitle}>Run {new Date(item.startedAt).toLocaleString()}</Text>
             <Text style={styles.cardMeta}>{(item.distanceM / 1000).toFixed(2)} km</Text>
             <Text style={styles.cardMeta}>{formatDuration(item.durationMs)}</Text>
