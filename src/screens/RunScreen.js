@@ -12,6 +12,7 @@ import { useRunStore, buildCheckpoints } from '../stores/runStore';
 import { ghostDistanceAtTime, ghostPositionAtTime, ghostTimeAtDistance, buildGhostFromDummy, buildGhostFromPrefab, buildGhostFromPrefabAsync, buildGhostFromRun } from '../services/ghost';
 import { PREFAB_GHOSTS } from '../data/prefab-ghosts';
 import { ensureLocationPermissions, getCurrentLocation, getLastKnownLocation } from '../services/location';
+import { formatDuration } from '../utils/time';
 
 export default function RunScreen() {
   const init = useRunStore((s) => s.init);
@@ -37,6 +38,10 @@ export default function RunScreen() {
   const raceFinished = useRunStore((s) => s.raceFinished);
   const raceResults = useRunStore((s) => s.raceResults);
   const lastCrossedCheckpoint = useRunStore((s) => s.lastCrossedCheckpoint);
+  const recoverableRun = useRunStore((s) => s.recoverableRun);
+  const resumeRecoveredRun = useRunStore((s) => s.resumeRecoveredRun);
+  const saveRecoveredRun = useRunStore((s) => s.saveRecoveredRun);
+  const discardRecoveredRun = useRunStore((s) => s.discardRecoveredRun);
 
   const [previewGhost, setPreviewGhost] = useState(null);
   const [previewCoord, setPreviewCoord] = useState(null);
@@ -48,6 +53,30 @@ export default function RunScreen() {
   useEffect(() => {
     init();
   }, [init]);
+
+  // A run was interrupted (app crash / kill): offer to resume, save or discard it
+  useEffect(() => {
+    if (!recoverableRun) return;
+    const km = ((recoverableRun.distanceM || 0) / 1000).toFixed(2);
+    Alert.alert(
+      'Course interrompue',
+      `Une course non terminée a été trouvée (${km} km, ${formatDuration(recoverableRun.elapsedMs || 0)}).`,
+      [
+        { text: 'Supprimer', style: 'destructive', onPress: () => discardRecoveredRun() },
+        { text: 'Enregistrer', onPress: () => saveRecoveredRun() },
+        {
+          text: 'Reprendre',
+          onPress: async () => {
+            const result = await resumeRecoveredRun();
+            if (!result.ok) {
+              Alert.alert('GPS', 'GPS indisponible. La course est en pause, arrête-la pour l\'enregistrer.');
+            }
+          },
+        },
+      ],
+      { cancelable: false }
+    );
+  }, [recoverableRun, resumeRecoveredRun, saveRecoveredRun, discardRecoveredRun]);
 
   // Fetch an initial device location so the recenter button works even before
   // a run starts (the store's lastLocation is only populated during a run).

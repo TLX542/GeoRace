@@ -2,40 +2,88 @@ import { create } from 'zustand';
 import { distanceMeters } from '../utils/distance';
 import { ensureLocationPermissions, startLocationWatch, getLastKnownLocation } from '../services/location';
 import { api } from '../services/api';
-import { clearRuns as clearRunsLocal, loadRuns as loadRunsLocal, saveRun as saveRunLocal } from '../services/storage';
+import {
+  addPendingRun,
+  clearActiveRun,
+  clearPendingRuns,
+  loadActiveRun,
+  loadPendingRuns,
+  saveActiveRun,
+  savePendingRuns,
+} from '../services/storage';
 import { buildGhostFromDummy, buildGhostFromPrefab, buildGhostFromPrefabAsync, buildGhostFromRun, ghostTimeAtCheckpoint } from '../services/ghost';
+import { uuidv4 } from '../utils/id';
 
 /**
- * Fetches the user's runs from the backend. Falls back to local AsyncStorage
- * when the backend is unreachable so the app keeps working offline.
+ * Uploads the runs queued locally while the backend was unreachable.
+ * Uploads are idempotent (clientId), so a run sent twice is not duplicated.
+ * Stops at the first network/auth error and keeps the rest for the next sync;
+ * runs rejected as invalid (400) are dropped so they don't block the queue.
  */
-async function loadRunsFromServer() {
-  try {
-    const { runs } = await api.getRuns();
-    return runs;
-  } catch (error) {
-    console.warn(
-      '[GeoRace] backend indisponible, utilisation du stockage local:',
-      error.message
-    );
-    return loadRunsLocal();
+async function syncPendingRuns() {
+  let pending = await loadPendingRuns();
+  if (!pending.length) return;
+
+  // Runs saved by older builds have no clientId: assign one and persist it
+  // before uploading, so a retry reuses the same id.
+  if (pending.some((run) => !run.clientId)) {
+    pending = pending.map((run) => (run.clientId ? run : { ...run, clientId: uuidv4() }));
+    await savePendingRuns(pending);
+  }
+
+  const done = new Set();
+  for (const run of pending) {
+    try {
+      await api.postRun(run);
+      done.add(run.clientId);
+    } catch (error) {
+      if (error.status === 400) {
+        console.warn('[GeoRace] run invalide ignoré:', error.message);
+        done.add(run.clientId);
+        continue;
+      }
+      break;
+    }
+  }
+
+  if (done.size) {
+    // Re-read: a run may have been queued while we were uploading.
+    const current = await loadPendingRuns();
+    await savePendingRuns(current.filter((run) => !done.has(run.clientId)));
   }
 }
 
 /**
- * Persists a run to the backend. Falls back to local AsyncStorage when the
- * backend is unreachable.
+ * Returns the user's runs: the backend ones plus those still waiting to be
+ * uploaded (flagged `pending`). Works offline with only the pending ones.
+ */
+async function loadRuns() {
+  try {
+    await syncPendingRuns();
+  } catch (error) {
+    console.warn('[GeoRace] synchronisation des runs impossible:', error.message);
+  }
+
+  const pending = (await loadPendingRuns()).map((run) => ({ ...run, id: run.clientId, pending: true }));
+  try {
+    const { runs } = await api.getRuns();
+    return [...pending, ...runs].sort((a, b) => new Date(b.startedAt) - new Date(a.startedAt));
+  } catch (error) {
+    console.warn('[GeoRace] backend indisponible, utilisation du stockage local:', error.message);
+    return pending;
+  }
+}
+
+/**
+ * Persists a run to the backend, or queues it locally when the backend is
+ * unreachable (uploaded later by syncPendingRuns).
  */
 async function persistRun(run) {
   try {
     await api.postRun(run);
-    return;
   } catch (error) {
-    console.warn(
-      '[GeoRace] backend indisponible, sauvegarde locale:',
-      error.message
-    );
-    await saveRunLocal(run);
+    console.warn('[GeoRace] backend indisponible, sauvegarde locale:', error.message);
+    await addPendingRun(run);
   }
 }
 import { PREFAB_GHOSTS } from '../data/prefab-ghosts';
@@ -44,6 +92,7 @@ import { paceFrom } from '../utils/time';
 const CHECKPOINT_RADIUS_METERS = 20;
 const START_PROXIMITY_METERS = 30;
 const START_COUNTDOWN_SECONDS = 5;
+const ACTIVE_RUN_SNAPSHOT_MS = 10000;
 
 function makePoint(location, startTime, pausedMs) {
   return {
@@ -134,6 +183,40 @@ export const useRunStore = create((set, get) => {
   // Holds data needed by doActualStart() after the countdown finishes
   let _pendingStart = null;
 
+  /** Saves the run in progress to AsyncStorage so it survives an app crash. */
+  function snapshotActiveRun() {
+    const state = get();
+    if (!state.isRunning || !state.startTime) return;
+    saveActiveRun({
+      clientId: state.clientId,
+      startTime: state.startTime,
+      pausedMs: state.pausedMs,
+      pauseStartedAt: state.pauseStartedAt,
+      elapsedMs: state.elapsedMs,
+      distanceM: state.distanceM,
+      points: state.points,
+      checkpoints: state.checkpoints,
+      ghostRun: state.ghostRun,
+      startCoord: state.startCoord,
+      savedAt: Date.now(),
+    }).catch((err) => console.warn('[GeoRace] snapshot du run impossible:', err.message));
+  }
+
+  /** Ticks elapsedMs every second and snapshots the run every ACTIVE_RUN_SNAPSHOT_MS. */
+  function startElapsedTimer() {
+    let lastSnapshotAt = Date.now();
+    return setInterval(() => {
+      const state = get();
+      if (!state.isRunning) return;
+      if (state.isPaused) return;
+      set({ elapsedMs: Date.now() - state.startTime - state.pausedMs });
+      if (Date.now() - lastSnapshotAt >= ACTIVE_RUN_SNAPSHOT_MS) {
+        lastSnapshotAt = Date.now();
+        snapshotActiveRun();
+      }
+    }, 1000);
+  }
+
   /**
    * Computes the checkpoint objects that were newly crossed in this update,
    * enriching each with playerTimeMs, ghostTimeMs, and deltaMs.
@@ -195,7 +278,8 @@ export const useRunStore = create((set, get) => {
     };
 
     const run = {
-      id: `${state.startTime}`,
+      id: state.clientId,
+      clientId: state.clientId,
       startedAt: state.startTime,
       durationMs: totalTimeMs,
       distanceM: totalDistanceM,
@@ -204,7 +288,8 @@ export const useRunStore = create((set, get) => {
     };
 
     await persistRun(run);
-    await reloadRuns();
+    await clearActiveRun();
+    await get().reloadRuns();
 
     set({
       isRunning: false,
@@ -237,6 +322,7 @@ export const useRunStore = create((set, get) => {
     set({
       isRunning: true,
       starting: false,
+      clientId: uuidv4(),
       startTime,
       elapsedMs: 0,
       distanceM: 0,
@@ -261,12 +347,7 @@ export const useRunStore = create((set, get) => {
       lastCrossedCheckpoint: null,
     });
 
-    const timerId = setInterval(() => {
-      const state = get();
-      if (!state.isRunning) return;
-      if (state.isPaused) return;
-      set({ elapsedMs: Date.now() - state.startTime - state.pausedMs });
-    }, 1000);
+    const timerId = startElapsedTimer();
 
     let subscription;
     try {
@@ -363,6 +444,7 @@ export const useRunStore = create((set, get) => {
     startCountdown: 0,
     startCountdownTimerId: null,
     checkpoints: [],
+    clientId: null,
     startTime: null,
     elapsedMs: 0,
     distanceM: 0,
@@ -385,10 +467,75 @@ export const useRunStore = create((set, get) => {
     raceFinished: false,
     raceResults: null,
     lastCrossedCheckpoint: null,
+    // Snapshot of a run interrupted by an app crash/kill, found on launch
+    recoverableRun: null,
 
     async init() {
-      const runs = await loadRunsFromServer();
-      set({ runs, lastRun: runs[0] || null });
+      const state = get();
+      if (!state.isRunning && !state.starting) {
+        const snapshot = await loadActiveRun().catch(() => null);
+        if (snapshot?.startTime) set({ recoverableRun: snapshot });
+      }
+      await get().reloadRuns();
+    },
+
+    /** Saves the interrupted run as it was at its last snapshot. */
+    async saveRecoveredRun() {
+      const snapshot = get().recoverableRun;
+      if (!snapshot) return;
+      set({ recoverableRun: null });
+      await persistRun({
+        id: snapshot.clientId,
+        clientId: snapshot.clientId,
+        startedAt: snapshot.startTime,
+        durationMs: snapshot.elapsedMs,
+        distanceM: snapshot.distanceM,
+        points: snapshot.points,
+      });
+      await clearActiveRun();
+      await get().reloadRuns();
+    },
+
+    async discardRecoveredRun() {
+      set({ recoverableRun: null });
+      await clearActiveRun();
+    },
+
+    /**
+     * Restores the interrupted run and resumes GPS tracking. The time spent
+     * between the last snapshot and now counts as a pause.
+     */
+    async resumeRecoveredRun() {
+      const snapshot = get().recoverableRun;
+      if (!snapshot) return { ok: true };
+      const permOk = await ensureLocationPermissions();
+      if (!permOk) return { ok: false, error: 'permission' };
+
+      const lastPoint = snapshot.points?.[snapshot.points.length - 1];
+      set({
+        recoverableRun: null,
+        isRunning: true,
+        isPaused: true,
+        starting: false,
+        clientId: snapshot.clientId,
+        startTime: snapshot.startTime,
+        pausedMs: snapshot.pausedMs || 0,
+        pauseStartedAt: snapshot.pauseStartedAt ?? snapshot.savedAt,
+        elapsedMs: snapshot.elapsedMs,
+        distanceM: snapshot.distanceM,
+        points: snapshot.points || [],
+        checkpoints: snapshot.checkpoints || [],
+        ghostRun: snapshot.ghostRun,
+        startCoord: snapshot.startCoord,
+        lastLocation: lastPoint ? { lat: lastPoint.lat, lng: lastPoint.lng, accuracy: null, speed: null } : null,
+        lastUpdateMs: null,
+        skipNextDistance: false,
+        raceFinished: false,
+        raceResults: null,
+        lastCrossedCheckpoint: null,
+        timerId: startElapsedTimer(),
+      });
+      return get().resumeRun();
     },
 
     setGhostMode(mode) {
@@ -520,6 +667,7 @@ export const useRunStore = create((set, get) => {
         elapsedMs: Date.now() - state.startTime - state.pausedMs,
         pauseStartedAt: Date.now(),
       });
+      snapshotActiveRun();
       return { ok: true };
     },
 
@@ -620,7 +768,8 @@ export const useRunStore = create((set, get) => {
 
       const durationMs = state.elapsedMs;
       const run = {
-        id: `${state.startTime}`,
+        id: state.clientId,
+        clientId: state.clientId,
         startedAt: state.startTime,
         durationMs,
         distanceM: state.distanceM,
@@ -628,7 +777,8 @@ export const useRunStore = create((set, get) => {
       };
 
       await persistRun(run);
-      await reloadRuns();
+      await clearActiveRun();
+      await get().reloadRuns();
 
       set({
         isRunning: false,
@@ -645,12 +795,12 @@ export const useRunStore = create((set, get) => {
     },
 
     async reloadRuns() {
-      const runs = await loadRunsFromServer();
+      const runs = await loadRuns();
       set({ runs, lastRun: runs[0] || null });
     },
 
     async clearAllRuns() {
-      await clearRunsLocal();
+      await clearPendingRuns();
       set({ runs: [], lastRun: null });
     },
 

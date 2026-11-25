@@ -21,3 +21,10 @@ CREATE TABLE IF NOT EXISTS runs (
 
 CREATE INDEX IF NOT EXISTS runs_user_id_created_at_idx
   ON runs (user_id, created_at DESC);
+
+-- Client-generated id so the app can retry an upload (offline queue) without
+-- creating duplicates. Idempotent so this file can be re-applied with db:migrate.
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS client_id UUID;
+
+CREATE UNIQUE INDEX IF NOT EXISTS runs_user_id_client_id_idx
+  ON runs (user_id, client_id);

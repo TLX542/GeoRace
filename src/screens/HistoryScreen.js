@@ -27,6 +27,7 @@ export default function HistoryScreen() {
             <Text style={styles.cardTitle}>Run {new Date(item.startedAt).toLocaleString()}</Text>
             <Text style={styles.cardMeta}>{(item.distanceM / 1000).toFixed(2)} km</Text>
             <Text style={styles.cardMeta}>{formatDuration(item.durationMs)}</Text>
+            {item.pending ? <Text style={styles.pending}>En attente d'envoi</Text> : null}
           </TouchableOpacity>
         )}
       />
@@ -65,5 +66,10 @@ const styles = StyleSheet.create({
   },
   cardMeta: {
     color: '#444',
+  },
+  pending: {
+    color: '#B26A00',
+    marginTop: 4,
+    fontSize: 12,
   },
 });
