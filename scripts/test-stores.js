@@ -564,6 +564,80 @@ test('parcours e2e: record a loop (GPS simulé) -> create course -> race it, fin
     const saved = server.runs[server.runs.length - 1];
     assert.equal(saved.courseId, course.id, 'run linked to the course');
     assert.equal(saved.raceResults.checkpoints.length, draft.checkpoints.length);
+    assert.equal(saved.raceResults.offRoute.valid, true, 'stayed on the path');
+    assert.equal(saved.raceResults.offRoute.totalM, 0);
+  } finally {
+    Date.now = realNow;
+    mockGps.disableMockLocation();
+    const st = store.getState();
+    if (st.timerId) clearInterval(st.timerId);
+  }
+});
+
+// ---- race rule: stay within 20 m of the path ----
+const offRouteLib = require(path.join(SRC, 'services/offRoute.js'));
+
+test('hors parcours: distance to the path (segments, not only vertices)', async () => {
+  const route = [ORIGIN, offsetLatLng(ORIGIN, 200, 0)];
+  const d = offRouteLib.distanceToRoute(route, offsetLatLng(ORIGIN, 100, 15));
+  assert(Math.abs(d - 15) < 0.5, `${d}`);
+  const end = offRouteLib.distanceToRoute(route, offsetLatLng(ORIGIN, 230, 40));
+  assert(Math.abs(end - 50) < 0.5, `past the end -> distance to the end point (${end})`);
+});
+
+test('hors parcours: >20 m = off route, stretches and total, validity rules', async () => {
+  const route = [ORIGIN, offsetLatLng(ORIGIN, 1000, 0)];
+  let st = offRouteLib.INITIAL_OFF_ROUTE;
+  st = offRouteLib.updateOffRoute(st, route, offsetLatLng(ORIGIN, 10, 18), 10);
+  assert.equal(st.current, false, '18 m = still on the path (GPS margin)');
+  for (let x = 20; x <= 80; x += 10) st = offRouteLib.updateOffRoute(st, route, offsetLatLng(ORIGIN, x, 40), 10);
+  assert.equal(st.current, true);
+  assert.equal(st.stretchM, 70);
+  st = offRouteLib.updateOffRoute(st, route, offsetLatLng(ORIGIN, 90, 5), 10);
+  assert.equal(st.current, false);
+  assert.equal(st.stretchM, 0);
+  assert.equal(st.totalM, 70);
+  assert.equal(st.maxStretchM, 70);
+  assert.equal(offRouteLib.offRouteSummary(st, 1000).valid, true, '70 m stretch, 7 % -> valid');
+  assert.equal(offRouteLib.offRouteSummary({ ...st, maxStretchM: 120 }, 1000).valid, false, 'stretch > 100 m');
+  assert.equal(offRouteLib.offRouteSummary({ ...st, totalM: 160 }, 1000).valid, false, 'total > 15 %');
+});
+
+test('hors parcours e2e: shortcut through the middle of a U course -> warning + race not validated', async () => {
+  const mockGps = require(path.join(SRC, 'services/mockLocation.js'));
+  const realNow = Date.now;
+  let clock;
+  const line = (a, b, step = 5) => {
+    const n = Math.max(1, Math.round(distanceMeters(a, b) / step));
+    return Array.from({ length: n }, (_, i) => ({ lat: a.lat + ((b.lat - a.lat) * (i + 1)) / n, lng: a.lng + ((b.lng - a.lng) * (i + 1)) / n }));
+  };
+  let sawWarning = false;
+  const walk = async (pts) => {
+    for (const p of pts) {
+      clock += 2000;
+      mockGps.setMockPosition(p);
+      await sleep(1);
+      if (store.getState().offRoute.current) sawWarning = true;
+    }
+  };
+  try {
+    const draft = await courseLib.buildCourseDraft({ points: track([[0, 200], [200, 0], [0, -200]]) }, [], { snap: false });
+    const course = await useCourseStore.getState().createCourse('U test', draft);
+    const cps = course.checkpoints;
+    store.setState({ ghostMode: `course:${course.id}`, isRunning: false, starting: false, raceFinished: false });
+    mockGps.enableMockLocation(ORIGIN);
+    assert.equal((await store.getState().startRun()).ok, true);
+    await sleep(5300);
+    clock = realNow();
+    Date.now = () => clock;
+    // straight lines between the checkpoints = cutting the corners of the U
+    for (let i = 1; i < cps.length; i++) await walk(line(cps[i - 1], cps[i]));
+    await sleep(50);
+    const s = store.getState();
+    assert.equal(s.raceFinished, true, 'checkpoints crossed');
+    assert(sawWarning, '"Hors parcours" shown');
+    assert.equal(s.raceResults.offRoute.valid, false, 'not validated');
+    assert(s.raceResults.offRoute.maxStretchM > offRouteLib.MAX_OFF_ROUTE_STRETCH_M);
   } finally {
     Date.now = realNow;
     mockGps.disableMockLocation();

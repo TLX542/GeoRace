@@ -12,11 +12,12 @@ Branche temporaire pour fiabiliser l'enregistrement des runs. Partie de `backend
 npm run test:stores
 ```
 
-Ce script charge les vrais `runStore.js`, `storage.js` et `authStore.js`, avec AsyncStorage en mémoire, un faux serveur qu'on peut couper et un faux compte connecté. Il couvre 29 scénarios :
+Ce script charge les vrais `runStore.js`, `storage.js` et `authStore.js`, avec AsyncStorage en mémoire, un faux serveur qu'on peut couper et un faux compte connecté. Il couvre 32 scénarios :
 - runs : file hors-ligne, renvoi sans doublon, changement de compte, 400, récupération après crash (Reprendre / Enregistrer / Supprimer) ;
 - auth : session gardée au redémarrage, démarrage sans backend, token rejeté, déconnexion ;
 - GPS simulé : bascule réel/simulé, déplacement au joystick, vitesse x20, téléportation ;
-- parcours : nettoyage et lissage du GPS, placement des checkpoints, recalage OSRM (limites du serveur, 429, serveur coupé), et un scénario complet : enregistrer une boucle au GPS simulé → créer le parcours → le courir, avec une course qui ne se termine qu'à l'arrivée.
+- parcours : nettoyage et lissage du GPS, placement des checkpoints, recalage OSRM (limites du serveur, 429, serveur coupé), et un scénario complet : enregistrer une boucle au GPS simulé → créer le parcours → le courir, avec une course qui ne se termine qu'à l'arrivée ;
+- règle « rester sur le tracé » : distance au tracé, sorties, validité, et un raccourci au milieu d'un parcours en U qui doit être non validé.
 
 ### Sur l'appli Expo (téléphone)
 
@@ -181,7 +182,19 @@ Le recalage est donc séquentiel (~6 requêtes par km, quelques secondes), avec 
 
 ## 9. Carte qui suit le coureur
 
-Pendant une course (décompte compris), y compris pendant l'enregistrement d'un parcours, la carte zoome sur ta position (~200 m de large) et la suit à chaque point GPS. Après le zoom initial, elle garde le niveau de zoom que tu choisis. Faire glisser la carte met le suivi en pause pour regarder ailleurs ; le bouton ⊙ devient bleu, et un appui dessus relance le suivi et re-zoome.
+Pendant une course (décompte compris), y compris pendant l'enregistrement d'un parcours, la carte zoome sur ta position (~200 m de large) et la suit à chaque point GPS.
+
+*Correctif :* le zoom ne s'appliquait jamais. Deux animations partaient dans le même rendu, « zoomer » puis « recentrer en gardant le zoom actuel », et la seconde annulait la première. Il n'y a plus qu'une seule animation. Après le zoom initial, elle garde le niveau de zoom que tu choisis. Faire glisser la carte met le suivi en pause pour regarder ailleurs ; le bouton ⊙ devient bleu, et un appui dessus relance le suivi et re-zoome.
+
+## 10. Règle de course : rester sur le tracé
+
+Pendant une course, l'app mesure à chaque point GPS la distance au **tracé** du parcours (aux segments, pas seulement aux checkpoints) :
+- **Au-delà de 20 m** : bandeau rouge « Hors parcours · N m ». Jusqu'à 20 m, la dérive GPS en ville est tolérée.
+- **Course non validée** si une sortie dépasse **100 m parcourus d'affilée** (raccourci), ou si le total parcouru hors tracé dépasse **15 %** du parcours.
+- L'écran de résultats affiche « ⚠️ Course non validée » avec les distances. Le résumé est enregistré dans `raceResults.offRoute` (`totalM`, `maxStretchM`, `valid`), et il est conservé en cas de crash ou de reprise.
+- Les seuils sont dans `src/services/offRoute.js`.
+
+**Vérifié côté app seulement pour l'instant.** Le contrôle côté serveur (recalculer à partir des `points` envoyés au lieu de faire confiance à `valid`) fera partie de l'anticheat.
 
 ## Fichiers touchés
 
@@ -202,6 +215,9 @@ Pendant une course (décompte compris), y compris pendant l'enregistrement d'un 
 | `src/components/DevJoystick.js` | nouveau : joystick de test (dev) |
 | `src/components/MapRun.js` | point violet pour la position simulée, `children` pour les overlays, tracé rouge pendant l'enregistrement d'un parcours, suivi du coureur (`follow`) |
 | `src/services/course.js` | nouveau : nettoyage, lissage, rééchantillonnage, checkpoints, construction d'un parcours |
+| `src/services/offRoute.js` | nouveau : règle « rester à 20 m du tracé » (distance, sorties, validité) |
+| `src/components/OffRouteBanner.js` | nouveau : bandeau « Hors parcours » |
+| `src/components/ResultsModal.js` | avertissement « Course non validée » |
 | `src/services/routing.js` | recalage OSRM `matchTrace` (paquets de 10, séquentiel, 429, abandon) |
 | `src/stores/courseStore.js` | nouveau : parcours du joueur (chargement, création, suppression) |
 | `src/components/CourseDraftModal.js` | nouveau : écran « Nouveau parcours » (carte, légende, nom, création) |
@@ -215,7 +231,7 @@ Pendant une course (décompte compris), y compris pendant l'enregistrement d'un 
 
 - ✅ Backend sur la vraie DB : 1er `POST` en 201 ; renvoi du même `clientId` en 200 avec le même id ; `clientId` invalide en 400 ; sans `clientId`, deux 201 ; `GET /runs` en camelCase. L'utilisateur de test a été supprimé.
 - ✅ Les UUID générés passent la validation serveur (10 000 tirages, tous uniques).
-- ✅ `npm run test:stores` : 29/29 scénarios passent.
+- ✅ `npm run test:stores` : 32/32 scénarios passent.
 - ✅ Routes `/courses` testées sur la vraie DB : création, validation (nom, au moins 2 checkpoints), isolation entre comptes (404 pour un autre compte), `courseId` d'un run ignoré si le parcours appartient à un autre compte, remis à null à la suppression du parcours. Utilisateurs de test supprimés.
 - ✅ Recalage sur le vrai serveur OSRM, tracé de la rue autour d'Epitech Nancy avec ±8 m de bruit : paquets acceptés avec une confiance de 0,85 à 0,98. Écart à la rue p50 de 1,6 m → 1,1 m, longueur 462 m pour 494 m réels (contre 1 226 m sans lissage). Validation interrompue quand le serveur a bloqué mon IP : **à revérifier sur téléphone**. Les 3 tests liés aux bugs d'auth échouent bien avec l'ancien `authStore.js`.
 - ✅ `npx expo export` : l'app compile entièrement avec Metro (Android avant l'alignement des deps, iOS après, avec Node 22).
@@ -227,7 +243,7 @@ Pendant une course (décompte compris), y compris pendant l'enregistrement d'un 
 - **Serveur OSRM public** (`routing.openstreetmap.de`) : il est limité (10 points par requête, 1 requête à la fois) et peut bloquer une IP qui le sollicite trop. Il convient pour le dev, pas pour la production. Il faudra héberger notre propre OSRM : image Docker `osrm/osrm-backend` + profil `foot` + extrait OSM de la Lorraine, ce qui supprime aussi ces limites.
 - **Les parcours ne sont pas en cache hors-ligne :** sans backend au lancement, « Mes parcours » est vide et on ne peut pas courir un parcours créé. Les parcours prefab restent disponibles.
 - **Les checkpoints ne sont pas modifiables après la création** (ni déplacer, ni supprimer). Pour l'instant, il faut recréer le parcours.
-- Classements par parcours possibles grâce à `runs.course_id`.
+- Classements par parcours possibles grâce à `runs.course_id`. Il faudra n'y compter que les courses validées (`raceResults.offRoute.valid`), revérifiées côté serveur.
 
 ## Historique des modifs
 
@@ -238,3 +254,4 @@ Pendant une course (décompte compris), y compris pendant l'enregistrement d'un 
 - **2026-11-25 :** joystick de test (GPS simulé, dev uniquement) avec vitesse et « Aller au départ ».
 - **2026-11-25 :** création de parcours (enregistrement avec checkpoints manuels et automatiques, arrivée obligatoire, nettoyage et lissage du GPS, recalage sur les chemins via OSRM), « Mes parcours », course sur un parcours, table `courses`.
 - **2026-11-25 :** la carte zoome sur le coureur et le suit pendant une course (pause en faisant glisser, ⊙ pour reprendre).
+- **2026-11-25 :** correctif du zoom de suivi (deux animations qui s'annulaient) ; règle « rester à 20 m du tracé » avec bandeau et course non validée.

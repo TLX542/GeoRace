@@ -16,6 +16,7 @@ import { uuidv4 } from '../utils/id';
 import { useAuthStore } from './authStore';
 import { useCourseStore } from './courseStore';
 import { MIN_CHECKPOINT_GAP_M } from '../services/course';
+import { INITIAL_OFF_ROUTE, offRouteSummary, updateOffRoute } from '../services/offRoute';
 
 function currentUserId() {
   return useAuthStore.getState().user?.id ?? null;
@@ -227,6 +228,7 @@ export const useRunStore = create((set, get) => {
       recordingCourse: state.recordingCourse,
       courseCheckpoints: state.courseCheckpoints,
       activeCourseId: state.activeCourseId,
+      offRoute: state.offRoute,
       savedAt: Date.now(),
     }).catch((err) => console.warn('[GeoRace] snapshot du run impossible:', err.message));
   }
@@ -275,6 +277,12 @@ export const useRunStore = create((set, get) => {
     return { updatedCheckpoints: updated, lastCrossed };
   }
 
+  /** Race rule "stay on the path": off-route state after a new point (races only). */
+  function trackOffRoute(state, nextPoint, delta) {
+    if (!state.ghostRun?.points?.length || state.recordingCourse) return state.offRoute;
+    return updateOffRoute(state.offRoute, state.ghostRun.points, nextPoint, delta);
+  }
+
   /**
    * Saves the run, computes race results, and marks the race as finished.
    * Called automatically when all checkpoints are crossed.
@@ -304,6 +312,7 @@ export const useRunStore = create((set, get) => {
       totalDistanceM,
       avgPace: paceFrom(totalDistanceM, totalTimeMs),
       checkpoints: checkpointStats,
+      offRoute: offRouteSummary(state.offRoute, state.ghostRun?.distanceM ?? totalDistanceM),
     };
 
     const run = {
@@ -414,6 +423,7 @@ export const useRunStore = create((set, get) => {
         }
 
         const delta = state.skipNextDistance ? 0 : distanceMeters(lastPoint, nextPoint);
+        const offRoute = trackOffRoute(state, nextPoint, delta);
         const { updatedCheckpoints, lastCrossed } = applyCheckpointCrossings(
           state.checkpoints,
           nextPoint,
@@ -440,6 +450,7 @@ export const useRunStore = create((set, get) => {
             lastLocation: newLocation,
             lastUpdateMs: Date.now(),
             lastCrossedCheckpoint: lastCrossed ?? state.lastCrossedCheckpoint,
+            offRoute,
             skipNextDistance: false,
             isRunning: false,
           });
@@ -456,6 +467,7 @@ export const useRunStore = create((set, get) => {
             lastUpdateMs: Date.now(),
             elapsedMs: Date.now() - state.startTime - state.pausedMs,
             lastCrossedCheckpoint: lastCrossed ?? state.lastCrossedCheckpoint,
+            offRoute,
             skipNextDistance: false,
           });
         }
@@ -509,6 +521,8 @@ export const useRunStore = create((set, get) => {
     courseDraftSource: null,
     // Course being raced (ghostMode 'course:<id>'), saved on the run
     activeCourseId: null,
+    // Race rule "stay within 20 m of the path" (see services/offRoute)
+    offRoute: INITIAL_OFF_ROUTE,
 
     async init() {
       const state = get();
@@ -574,6 +588,7 @@ export const useRunStore = create((set, get) => {
         recordingCourse: !!snapshot.recordingCourse,
         courseCheckpoints: snapshot.courseCheckpoints || [],
         activeCourseId: snapshot.activeCourseId || null,
+        offRoute: snapshot.offRoute || INITIAL_OFF_ROUTE,
         lastLocation: lastPoint ? { lat: lastPoint.lat, lng: lastPoint.lng, accuracy: null, speed: null } : null,
         lastUpdateMs: null,
         skipNextDistance: false,
@@ -682,6 +697,7 @@ export const useRunStore = create((set, get) => {
         recordingCourse: recordCourse,
         courseCheckpoints: [],
         activeCourseId,
+        offRoute: INITIAL_OFF_ROUTE,
         startTime: null,
         elapsedMs: 0,
         distanceM: 0,
@@ -756,6 +772,7 @@ export const useRunStore = create((set, get) => {
           const nextPoint = makePoint(location, current.startTime, current.pausedMs);
           const lastPoint = current.points[current.points.length - 1];
           const delta = current.skipNextDistance ? 0 : distanceMeters(lastPoint, nextPoint);
+          const offRoute = trackOffRoute(current, nextPoint, delta);
           const { updatedCheckpoints, lastCrossed } = applyCheckpointCrossings(
             current.checkpoints,
             nextPoint,
@@ -781,6 +798,7 @@ export const useRunStore = create((set, get) => {
               lastLocation: newLocation,
               lastUpdateMs: Date.now(),
               lastCrossedCheckpoint: lastCrossed ?? current.lastCrossedCheckpoint,
+              offRoute,
               skipNextDistance: false,
               isRunning: false,
             });
@@ -796,6 +814,7 @@ export const useRunStore = create((set, get) => {
               lastUpdateMs: Date.now(),
               elapsedMs: Date.now() - current.startTime - current.pausedMs,
               lastCrossedCheckpoint: lastCrossed ?? current.lastCrossedCheckpoint,
+              offRoute,
               skipNextDistance: false,
             });
           }

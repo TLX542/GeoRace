@@ -9,6 +9,7 @@ import DebugHUD from '../components/DebugHUD';
 import CheckpointToast from '../components/CheckpointToast';
 import ResultsModal from '../components/ResultsModal';
 import DevJoystick from '../components/DevJoystick';
+import OffRouteBanner from '../components/OffRouteBanner';
 import { subscribeMockLocation } from '../services/mockLocation';
 import { useRunStore, buildCheckpoints } from '../stores/runStore';
 import { useCourseStore } from '../stores/courseStore';
@@ -43,6 +44,7 @@ export default function RunScreen() {
   const raceResults = useRunStore((s) => s.raceResults);
   const lastCrossedCheckpoint = useRunStore((s) => s.lastCrossedCheckpoint);
   const recordingCourse = useRunStore((s) => s.recordingCourse);
+  const offRoute = useRunStore((s) => s.offRoute);
   const courseCheckpoints = useRunStore((s) => s.courseCheckpoints);
   const dropCourseCheckpoint = useRunStore((s) => s.dropCourseCheckpoint);
   const courses = useCourseStore((s) => s.courses);
@@ -303,6 +305,7 @@ export default function RunScreen() {
       {showGhost ? <GhostHUD deltaMs={deltaMs} /> : null}
       {/* Checkpoint crossing toast */}
       <CheckpointToast checkpoint={lastCrossedCheckpoint} hasGhost={!!activeGhost} />
+      {isRunning ? <OffRouteBanner offRoute={offRoute} /> : null}
       <RunControls
         isRunning={isRunning}
         isPaused={isPaused}

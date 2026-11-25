@@ -47,6 +47,16 @@ export default function ResultsModal({ visible, results, onDismiss }) {
           {/* Header */}
           <Text style={styles.header}>🏁 Race Complete!</Text>
 
+          {results.offRoute && !results.offRoute.valid ? (
+            <View style={styles.invalid}>
+              <Text style={styles.invalidTitle}>⚠️ Course non validée</Text>
+              <Text style={styles.invalidText}>
+                Trop de distance hors du tracé : {results.offRoute.totalM} m au total, plus longue sortie{' '}
+                {results.offRoute.maxStretchM} m (max 100 m d'affilée et 15 % du parcours, à plus de 20 m du tracé).
+              </Text>
+            </View>
+          ) : null}
+
           {/* Summary cards */}
           <View style={styles.cardRow}>
             <View style={styles.card}>
@@ -120,6 +130,21 @@ export default function ResultsModal({ visible, results, onDismiss }) {
 }
 
 const styles = StyleSheet.create({
+  invalid: {
+    backgroundColor: '#FDEDEC',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 16,
+  },
+  invalidTitle: {
+    color: '#C0392B',
+    fontWeight: '700',
+    marginBottom: 4,
+  },
+  invalidText: {
+    color: '#7B241C',
+    fontSize: 13,
+  },
   root: {
     flex: 1,
     backgroundColor: '#0a0a1a',

@@ -21,6 +21,9 @@ export default function MapRun({
   // While `follow` is on (run in progress), the camera tracks lastLocation.
   // Dragging the map pauses it so the user can look around; ⊙ resumes it.
   const [following, setFollowing] = useState(true);
+  // The next camera move must also zoom (run start, ⊙). A single animation is
+  // used: two animations in the same render cancel each other.
+  const zoomNext = useRef(false);
 
   const zoomOn = (location) => {
     if (!location || !mapRef.current) return;
@@ -35,17 +38,21 @@ export default function MapRun({
     );
   };
 
-  // Run starts: zoom on the runner and (re)enable following
+  // Run starts: (re)enable following, the next camera move zooms on the runner
   useEffect(() => {
     if (!follow) return;
     setFollowing(true);
-    zoomOn(lastLocation);
-    // Only when `follow` toggles: position updates are handled below
+    zoomNext.current = true;
   }, [follow]);
 
   // Each new position: move the camera without changing the zoom the user picked
   useEffect(() => {
     if (!follow || !following || !lastLocation || !mapRef.current) return;
+    if (zoomNext.current) {
+      zoomNext.current = false;
+      zoomOn(lastLocation);
+      return;
+    }
     mapRef.current.animateCamera(
       { center: { latitude: lastLocation.lat, longitude: lastLocation.lng } },
       { duration: 400 }
@@ -75,8 +82,12 @@ export default function MapRun({
       return;
     }
     if (follow) {
-      setFollowing(true);
-      zoomOn(lastLocation);
+      if (following) {
+        zoomOn(lastLocation);
+      } else {
+        zoomNext.current = true;
+        setFollowing(true);
+      }
       return;
     }
     if (lastLocation && mapRef.current) {
