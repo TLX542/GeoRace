@@ -2,8 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import MapView, { Polyline, Marker } from 'react-native-maps';
 
-// Zoom used when following the runner (~400 m across)
-const FOLLOW_DELTA = 0.004;
+// Zoom used when following the runner (~200 m across)
+const FOLLOW_DELTA = 0.002;
 
 export default function MapRun({
   startCoord,

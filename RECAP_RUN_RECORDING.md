@@ -181,7 +181,7 @@ Le recalage est donc séquentiel (~6 requêtes par km, quelques secondes), avec 
 
 ## 9. Carte qui suit le coureur
 
-Pendant une course (décompte compris), y compris pendant l'enregistrement d'un parcours, la carte zoome sur ta position (~400 m de large) et la suit à chaque point GPS. Après le zoom initial, elle garde le niveau de zoom que tu choisis. Faire glisser la carte met le suivi en pause pour regarder ailleurs ; le bouton ⊙ devient bleu, et un appui dessus relance le suivi et re-zoome.
+Pendant une course (décompte compris), y compris pendant l'enregistrement d'un parcours, la carte zoome sur ta position (~200 m de large) et la suit à chaque point GPS. Après le zoom initial, elle garde le niveau de zoom que tu choisis. Faire glisser la carte met le suivi en pause pour regarder ailleurs ; le bouton ⊙ devient bleu, et un appui dessus relance le suivi et re-zoome.
 
 ## Fichiers touchés
 
