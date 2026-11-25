@@ -8,6 +8,8 @@ import GhostHUD from '../components/GhostHUD';
 import DebugHUD from '../components/DebugHUD';
 import CheckpointToast from '../components/CheckpointToast';
 import ResultsModal from '../components/ResultsModal';
+import DevJoystick from '../components/DevJoystick';
+import { subscribeMockLocation } from '../services/mockLocation';
 import { useRunStore, buildCheckpoints } from '../stores/runStore';
 import { ghostDistanceAtTime, ghostPositionAtTime, ghostTimeAtDistance, buildGhostFromDummy, buildGhostFromPrefab, buildGhostFromPrefabAsync, buildGhostFromRun } from '../services/ghost';
 import { PREFAB_GHOSTS } from '../data/prefab-ghosts';
@@ -47,6 +49,9 @@ export default function RunScreen() {
   const [previewGhost, setPreviewGhost] = useState(null);
   const [previewCoord, setPreviewCoord] = useState(null);
   const [userLocation, setUserLocation] = useState(null);
+  // Dev joystick position (null when the simulated GPS is off)
+  const [simulatedPosition, setSimulatedPosition] = useState(null);
+  const mockEnabled = !!simulatedPosition;
   const tabBarHeight = useBottomTabBarHeight();
   const insets = useSafeAreaInsets();
   const bottomInset = Math.max(tabBarHeight, insets.bottom);
@@ -161,7 +166,19 @@ export default function RunScreen() {
     return () => {
       cancelled = true;
     };
-  }, [ghostMode, lastRun, isRunning]);
+    // mockEnabled: rebuild the preview (e.g. test route "départ ici") from the
+    // simulated position when the dev joystick is toggled
+  }, [ghostMode, lastRun, isRunning, mockEnabled]);
+
+  useEffect(() => {
+    if (!__DEV__) return undefined;
+    const sub = subscribeMockLocation((location) =>
+      setSimulatedPosition(
+        location ? { lat: location.coords.latitude, lng: location.coords.longitude } : null
+      )
+    );
+    return () => sub.remove();
+  }, []);
 
   const activeGhost = isRunning ? ghostRun : previewGhost;
   const previewKey = `${ghostMode}-${previewGhost?.points?.length ?? 0}`;
@@ -228,8 +245,17 @@ export default function RunScreen() {
         ghostPoints={activeGhost?.points}
         ghostPosition={ghostPosition}
         checkpoints={activeCheckpoints}
-        lastLocation={lastLocation || userLocation}
-      />
+        lastLocation={lastLocation || simulatedPosition || userLocation}
+        simulatedPosition={simulatedPosition}
+      >
+        {__DEV__ ? (
+          <DevJoystick
+            enabled={mockEnabled}
+            isRunning={isRunning || starting}
+            raceStart={previewGhost?.points?.[0]}
+          />
+        ) : null}
+      </MapRun>
       {showGhost ? <GhostHUD deltaMs={deltaMs} /> : null}
       {/* Checkpoint crossing toast */}
       <CheckpointToast checkpoint={lastCrossedCheckpoint} hasGhost={!!activeGhost} />

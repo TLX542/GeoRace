@@ -2,7 +2,16 @@ import React, { useEffect, useRef } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import MapView, { Polyline, Marker } from 'react-native-maps';
 
-export default function MapRun({ startCoord, ghostPoints, ghostPosition, checkpoints, lastLocation, onRecenter }) {
+export default function MapRun({
+  startCoord,
+  ghostPoints,
+  ghostPosition,
+  checkpoints,
+  lastLocation,
+  onRecenter,
+  simulatedPosition,
+  children,
+}) {
   const mapRef = useRef(null);
 
   useEffect(() => {
@@ -45,7 +54,7 @@ export default function MapRun({ startCoord, ghostPoints, ghostPosition, checkpo
       <MapView
         ref={mapRef}
         style={styles.map}
-        showsUserLocation
+        showsUserLocation={!simulatedPosition}
         showsMyLocationButton={false}
         initialRegion={
           startCoord
@@ -89,10 +98,20 @@ export default function MapRun({ startCoord, ghostPoints, ghostPosition, checkpo
             title={`Checkpoint ${idx + 1}`}
           />
         ))}
+        {simulatedPosition ? (
+          <Marker
+            coordinate={{ latitude: simulatedPosition.lat, longitude: simulatedPosition.lng }}
+            anchor={{ x: 0.5, y: 0.5 }}
+            title="Position simulée"
+          >
+            <View style={styles.simulatedDot} />
+          </Marker>
+        ) : null}
       </MapView>
       <TouchableOpacity style={styles.recenterButton} onPress={handleRecenter}>
         <Text style={styles.recenterIcon}>⊙</Text>
       </TouchableOpacity>
+      {children}
     </View>
   );
 }
@@ -123,5 +142,13 @@ const styles = StyleSheet.create({
   recenterIcon: {
     fontSize: 18,
     color: '#333',
+  },
+  simulatedDot: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: '#8E44AD',
+    borderWidth: 3,
+    borderColor: '#FFFFFF',
   },
 });

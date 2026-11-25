@@ -12,9 +12,10 @@ Branche temporaire pour fiabiliser l'enregistrement des runs. Partie de `backend
 npm run test:stores
 ```
 
-Ce script charge les vrais `runStore.js`, `storage.js` et `authStore.js`, avec AsyncStorage en mémoire, un faux serveur qu'on peut couper et un faux compte connecté. Il couvre 15 scénarios :
+Ce script charge les vrais `runStore.js`, `storage.js` et `authStore.js`, avec AsyncStorage en mémoire, un faux serveur qu'on peut couper et un faux compte connecté. Il couvre 20 scénarios :
 - runs : file hors-ligne, renvoi sans doublon, changement de compte, 400, récupération après crash (Reprendre / Enregistrer / Supprimer) ;
-- auth : session gardée au redémarrage, démarrage sans backend, token rejeté, déconnexion.
+- auth : session gardée au redémarrage, démarrage sans backend, token rejeté, déconnexion ;
+- GPS simulé : bascule réel/simulé, déplacement au joystick, vitesse x20, téléportation.
 
 ### Sur l'appli Expo (téléphone)
 
@@ -39,13 +40,21 @@ npx expo start       # scanner le QR code avec Expo Go
 
 Il n'y a plus d'IP à configurer : en dev, l'app déduit l'IP du PC depuis Metro (`expo-constants`). Au démarrage, les logs Metro affichent `[GeoRace] API: http://<ip-du-pc>:3000`. On peut toujours forcer l'URL avec `EXPO_PUBLIC_API_BASE_URL=http://...:3000 npx expo start`.
 
-**Pour courir chez soi :** Settings → « Parcours de test (départ ici) ». Cette option n'existe qu'en dev ; elle génère un ghost qui part de ta position, donc Start marche n'importe où.
+**Pour tester sans bouger : le joystick (GPS simulé, dev uniquement).** Sur l'écran Run, en bas à droite :
+1. Appuie sur **« GPS simulé OFF »** pour passer en ON. Le point violet sur la carte est ta position simulée, et toute l'app l'utilise à la place du vrai GPS.
+2. Choisis un parcours :
+   - parcours de Nancy : appuie sur **« Aller au départ »** pour être téléporté au départ ;
+   - Settings → « Parcours de test (départ ici) » : le ghost part de ta position simulée.
+3. **Start**, puis déplace-toi avec le joystick (haut = nord). **« Vitesse x1 / x5 / x20 »** change la vitesse : x1 ≈ 11 km/h à fond, x20 pour traverser vite un parcours.
+
+Le GPS simulé ne peut pas être activé ou désactivé pendant une course : la course reste sur la source (réelle ou simulée) choisie au départ.
 
 **Scénarios à tester :**
 
 | Scénario | Étapes | Résultat attendu |
 |----------|--------|------------------|
 | Enregistrement normal | Start → attendre 15 s → Stop | Run dans l'Historique ; visible dans Adminer (http://localhost:8080, serveur `db`, user `georace`, mdp `georace-dev-password`) table `runs` |
+| Checkpoints et fin de course | GPS simulé ON → parcours → Aller au départ → Start → suivre le tracé au joystick | Toast à chaque checkpoint, écran de résultats à la fin, run enregistré avec les `raceResults` |
 | Pause | Start → Pause → attendre → Reprendre → Stop | Le temps n'avance pas pendant la pause |
 | Hors-ligne | Ctrl+C sur le backend → Start → Stop → Historique | Run avec le badge « En attente d'envoi » |
 | Resynchronisation | Relancer `npm run backend:start` → rouvrir l'Historique | Badge disparu, run présent une seule fois dans Adminer |
@@ -125,6 +134,15 @@ Expo Go plantait avec « React Native version mismatch » : JavaScript en 0.87.1
 
 ⚠️ Après le merge, ton coéquipier doit refaire `npm install` (avec Node ≥ 22.13).
 
+## 7. Joystick de test (GPS simulé)
+
+Disponible uniquement en dev (`__DEV__`), absent des builds de production.
+
+- `src/services/mockLocation.js` : position simulée, mise à jour toutes les 500 ms comme un vrai GPS. Gère le stick (-1..1), la vitesse (3 m/s × multiplicateur) et la téléportation.
+- `src/services/location.js` : quand le GPS simulé est actif, toutes les fonctions renvoient la position simulée (permission, position actuelle, dernière position, suivi). Le store et les écrans n'ont donc pas eu besoin d'être modifiés.
+- `src/components/DevJoystick.js` : bouton ON/OFF, joystick, vitesse, « Aller au départ ».
+- `MapRun` affiche un point violet pour la position simulée et masque le point bleu du vrai GPS.
+
 ## Fichiers touchés
 
 | Fichier | Changement |
@@ -137,18 +155,22 @@ Expo Go plantait avec « React Native version mismatch » : JavaScript en 0.87.1
 | `src/services/storage.js` | file d'attente (`loadPendingRuns`, `addPendingRun`…) et snapshot (`saveActiveRun`, `loadActiveRun`, `clearActiveRun`) |
 | `src/services/api.js` | URL du backend déduite de l'hôte Metro en dev, log de l'URL utilisée |
 | `src/stores/runStore.js` | `syncPendingRuns`, `loadRuns`, `clientId` par course, snapshot dans le timer, `saveRecoveredRun`, `resumeRecoveredRun`, `discardRecoveredRun`, fix `get().reloadRuns()`, runs en attente liés au compte (`userId`) |
-| `src/screens/RunScreen.js` | alerte « Course interrompue », pause branchée, fix `buildGhostFromPrefabAsync` |
+| `src/screens/RunScreen.js` | alerte « Course interrompue », pause branchée, fix `buildGhostFromPrefabAsync`, joystick de test |
 | `src/components/RunControls.js` | boutons Pause / Reprendre + Stop |
+| `src/services/mockLocation.js` | nouveau : GPS simulé (dev) |
+| `src/services/location.js` | renvoie la position simulée quand le GPS simulé est actif |
+| `src/components/DevJoystick.js` | nouveau : joystick de test (dev) |
+| `src/components/MapRun.js` | point violet pour la position simulée, `children` pour les overlays |
 | `src/screens/SettingsScreen.js` | option « Parcours de test (départ ici) », en dev uniquement |
 | `src/screens/HistoryScreen.js` | badge « En attente d'envoi » |
 | `src/stores/authStore.js` | session sauvegardée (token + profil), démarrage hors-ligne, déconnexion seulement si le token est rejeté |
-| `scripts/test-stores.js` | nouveau : tests des stores runs + auth (`npm run test:stores`) |
+| `scripts/test-stores.js` | nouveau : tests runs + auth + GPS simulé (`npm run test:stores`) |
 
 ## Tests effectués
 
 - ✅ Backend sur la vraie DB : 1er `POST` en 201 ; renvoi du même `clientId` en 200 avec le même id ; `clientId` invalide en 400 ; sans `clientId`, deux 201 ; `GET /runs` en camelCase. L'utilisateur de test a été supprimé.
 - ✅ Les UUID générés passent la validation serveur (10 000 tirages, tous uniques).
-- ✅ `npm run test:stores` : 15/15 scénarios passent. Les 3 tests liés aux bugs d'auth échouent bien avec l'ancien `authStore.js`.
+- ✅ `npm run test:stores` : 20/20 scénarios passent. Les 3 tests liés aux bugs d'auth échouent bien avec l'ancien `authStore.js`.
 - ✅ `npx expo export` : l'app compile entièrement avec Metro (Android avant l'alignement des deps, iOS après, avec Node 22).
 - ⏳ **Pas encore testé sur téléphone** : suivre le tableau « Scénarios à tester » plus haut.
 
@@ -163,3 +185,4 @@ Expo Go plantait avec « React Native version mismatch » : JavaScript en 0.87.1
 - **2026-11-25 :** pause branchée dans l'UI, fix `buildGhostFromPrefabAsync`, runs en attente liés au compte, URL backend automatique sur téléphone, parcours de test en dev, tests du store (`npm run test:runs`), guide de test Expo.
 - **2026-11-25 :** session conservée au redémarrage, démarrage hors-ligne avec le profil en cache, tests auth ; `test:runs` renommé `test:stores`.
 - **2026-11-25 :** dépendances alignées sur Expo SDK 58 (React Native 0.88.1) pour corriger le « version mismatch » dans Expo Go.
+- **2026-11-25 :** joystick de test (GPS simulé, dev uniquement) avec vitesse et « Aller au départ ».

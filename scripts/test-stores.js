@@ -1,4 +1,5 @@
-// Harness: loads the real runStore.js, storage.js and authStore.js with mocked RN/Expo deps.
+// Harness: loads the real runStore.js, storage.js, authStore.js and the dev
+// simulated GPS (mockLocation.js + location.js) with mocked RN/Expo deps.
 // Usage: npm run test:stores   (no app, phone or backend needed)
 const path = require('path');
 const Module = require('module');
@@ -38,6 +39,14 @@ let apiToken = null;
 let user = { id: 'user-A' };
 const mocks = {
   '@react-native-async-storage/async-storage': { __esModule: true, default: AsyncStorage },
+  'expo-location': {
+    requestForegroundPermissionsAsync: async () => ({ status: 'denied' }),
+    hasServicesEnabledAsync: async () => false,
+    watchPositionAsync: async () => { throw new Error('real GPS must not be used while mocked'); },
+    getCurrentPositionAsync: async () => ({ coords: { latitude: 0, longitude: 0 }, real: true }),
+    getLastKnownPositionAsync: async () => ({ coords: { latitude: 0, longitude: 0 }, real: true }),
+    Accuracy: { BestForNavigation: 6 },
+  },
   [path.join(SRC, 'services/api')]: {
     api,
     setAuthToken: (t) => { apiToken = t || null; },
@@ -277,6 +286,66 @@ test('auth: logout clears the saved session', async () => {
   assert(!mem.has('georace:auth_token') && !mem.has('georace:auth_user'));
   await relaunch();
   assert.equal(auth.getState().user, null);
+});
+
+// ---- dev simulated GPS (real mockLocation.js + location.js) ----
+const mockGps = require(path.join(SRC, 'services/mockLocation.js'));
+const realLocation = require(path.join(SRC, 'services/location.js'));
+const { distanceMeters } = require(path.join(SRC, 'utils/distance.js'));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test('gps simulé: off -> real expo-location is used', async () => {
+  assert.equal((await realLocation.getLastKnownLocation()).real, true);
+  assert.equal(await realLocation.ensureLocationPermissions(), false);
+});
+
+test('gps simulé: on -> location service returns the simulated position', async () => {
+  const start = { lat: 48.692558, lng: 6.188261 };
+  mockGps.enableMockLocation(start);
+  assert.equal(await realLocation.ensureLocationPermissions(), true, 'no permission needed');
+  const loc = await realLocation.getCurrentLocation();
+  assert.equal(loc.coords.latitude, start.lat);
+  assert.equal((await realLocation.getLastKnownLocation()).coords.longitude, start.lng);
+});
+
+test('gps simulé: joystick north moves ~1.5 m per tick at x1, watch receives it', async () => {
+  const seen = [];
+  const sub = await realLocation.startLocationWatch((l) => seen.push(l.coords));
+  const before = (await realLocation.getCurrentLocation()).coords;
+  mockGps.setMockStick(0, 1);
+  await sleep(1100); // 2 ticks of 500 ms
+  mockGps.setMockStick(0, 0);
+  const after = (await realLocation.getCurrentLocation()).coords;
+  sub.remove();
+  const moved = distanceMeters({ lat: before.latitude, lng: before.longitude }, { lat: after.latitude, lng: after.longitude });
+  assert(moved > 2.5 && moved < 3.5, `moved ${moved.toFixed(2)} m, expected ~3 m`);
+  assert(after.latitude > before.latitude, 'went north');
+  assert(Math.abs(after.longitude - before.longitude) < 1e-9, 'no east/west drift');
+  assert(seen.length >= 2, 'watch got the positions');
+});
+
+test('gps simulé: x20 speed and teleport', async () => {
+  mockGps.setMockSpeedMultiplier(20);
+  const before = (await realLocation.getCurrentLocation()).coords;
+  mockGps.setMockStick(1, 0);
+  await sleep(600);
+  mockGps.setMockStick(0, 0);
+  const after = (await realLocation.getCurrentLocation()).coords;
+  const moved = distanceMeters({ lat: before.latitude, lng: before.longitude }, { lat: after.latitude, lng: after.longitude });
+  assert(moved > 25, `moved ${moved.toFixed(1)} m at x20`);
+  assert(after.longitude > before.longitude, 'went east');
+  mockGps.setMockPosition({ lat: 1, lng: 2 });
+  assert.equal((await realLocation.getCurrentLocation()).coords.latitude, 1);
+  mockGps.setMockSpeedMultiplier(1);
+});
+
+test('gps simulé: off again -> back to real GPS, listeners told', async () => {
+  let gotNull = false;
+  const sub = mockGps.subscribeMockLocation((l) => { if (l === null) gotNull = true; });
+  mockGps.disableMockLocation();
+  sub.remove();
+  assert(gotNull);
+  assert.equal((await realLocation.getLastKnownLocation()).real, true);
 });
 
 (async () => {
