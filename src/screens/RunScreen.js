@@ -15,7 +15,12 @@ import { useRunStore, buildCheckpoints } from '../stores/runStore';
 import { useCourseStore } from '../stores/courseStore';
 import { ghostDistanceAtTime, ghostPositionAtTime, ghostTimeAtDistance, buildGhostFromDummy, buildGhostFromPrefab, buildGhostFromPrefabAsync, buildGhostFromRun } from '../services/ghost';
 import { PREFAB_GHOSTS } from '../data/prefab-ghosts';
-import { ensureLocationPermissions, getCurrentLocation, getLastKnownLocation } from '../services/location';
+import {
+  ensureLocationPermissions,
+  getCurrentLocation,
+  getLastKnownLocation,
+  startLocationWatch,
+} from '../services/location';
 import { formatDuration } from '../utils/time';
 
 export default function RunScreen() {
@@ -60,6 +65,9 @@ export default function RunScreen() {
   // Dev joystick position (null when the simulated GPS is off)
   const [simulatedPosition, setSimulatedPosition] = useState(null);
   const mockEnabled = !!simulatedPosition;
+  // Map follows the user (⊙ toggles it, on by default and at each race start)
+  const [following, setFollowing] = useState(true);
+  const racing = isRunning || starting;
   const tabBarHeight = useBottomTabBarHeight();
   const insets = useSafeAreaInsets();
   const bottomInset = Math.max(tabBarHeight, insets.bottom);
@@ -92,6 +100,27 @@ export default function RunScreen() {
       { cancelable: false }
     );
   }, [recoverableRun, resumeRecoveredRun, saveRecoveredRun, discardRecoveredRun]);
+
+  // Outside a run, keep the user's position up to date while the map follows it
+  // (lighter GPS watch; during a run the store has its own precise one)
+  useEffect(() => {
+    if (racing || !following || mockEnabled) return undefined;
+    let cancelled = false;
+    let subscription = null;
+    (async () => {
+      if (!(await ensureLocationPermissions())) return;
+      const sub = await startLocationWatch(
+        (loc) => setUserLocation({ lat: loc.coords.latitude, lng: loc.coords.longitude }),
+        { precise: false }
+      );
+      if (cancelled) sub.remove();
+      else subscription = sub;
+    })().catch(() => {});
+    return () => {
+      cancelled = true;
+      subscription?.remove();
+    };
+  }, [racing, following, mockEnabled]);
 
   // Fetch an initial device location so the recenter button works even before
   // a run starts (the store's lastLocation is only populated during a run).
@@ -197,6 +226,10 @@ export default function RunScreen() {
   }, []);
 
   const activeGhost = isRunning ? ghostRun : previewGhost;
+  // Outside a run the store's lastLocation is stale (last run): use the live position
+  const mapLocation = racing
+    ? lastLocation || simulatedPosition || userLocation
+    : simulatedPosition || userLocation;
   const previewKey = `${ghostMode}-${previewGhost?.points?.length ?? 0}`;
   const ghostPosition = useMemo(
     () => (isRunning ? ghostPositionAtTime(activeGhost, elapsedMs) : null),
@@ -290,8 +323,10 @@ export default function RunScreen() {
         ghostPosition={ghostPosition}
         checkpoints={activeCheckpoints}
         trailPoints={recordingCourse && isRunning ? points : null}
-        follow={isRunning || starting}
-        lastLocation={lastLocation || simulatedPosition || userLocation}
+        racing={racing}
+        following={following}
+        onFollowingChange={setFollowing}
+        lastLocation={mapLocation}
         simulatedPosition={simulatedPosition}
       >
         {__DEV__ ? (
@@ -305,7 +340,7 @@ export default function RunScreen() {
       {showGhost ? <GhostHUD deltaMs={deltaMs} /> : null}
       {/* Checkpoint crossing toast */}
       <CheckpointToast checkpoint={lastCrossedCheckpoint} hasGhost={!!activeGhost} />
-      {isRunning ? <OffRouteBanner offRoute={offRoute} /> : null}
+      {isRunning ? <OffRouteBanner offRoute={offRoute} elapsedMs={elapsedMs} /> : null}
       <RunControls
         isRunning={isRunning}
         isPaused={isPaused}

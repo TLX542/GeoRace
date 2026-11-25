@@ -16,7 +16,7 @@ import { uuidv4 } from '../utils/id';
 import { useAuthStore } from './authStore';
 import { useCourseStore } from './courseStore';
 import { MIN_CHECKPOINT_GAP_M } from '../services/course';
-import { INITIAL_OFF_ROUTE, offRouteSummary, updateOffRoute } from '../services/offRoute';
+import { INITIAL_OFF_ROUTE, isLost, offRouteSummary, updateOffRoute } from '../services/offRoute';
 
 function currentUserId() {
   return useAuthStore.getState().user?.id ?? null;
@@ -240,7 +240,13 @@ export const useRunStore = create((set, get) => {
       const state = get();
       if (!state.isRunning) return;
       if (state.isPaused) return;
-      set({ elapsedMs: Date.now() - state.startTime - state.pausedMs });
+      const elapsedMs = Date.now() - state.startTime - state.pausedMs;
+      set({ elapsedMs });
+      // Lost even when the GPS stays silent
+      if (isLost(state.offRoute, elapsedMs)) {
+        loseRace();
+        return;
+      }
       if (Date.now() - lastSnapshotAt >= ACTIVE_RUN_SNAPSHOT_MS) {
         lastSnapshotAt = Date.now();
         snapshotActiveRun();
@@ -280,14 +286,25 @@ export const useRunStore = create((set, get) => {
   /** Race rule "stay on the path": off-route state after a new point (races only). */
   function trackOffRoute(state, nextPoint, delta) {
     if (!state.ghostRun?.points?.length || state.recordingCourse) return state.offRoute;
-    return updateOffRoute(state.offRoute, state.ghostRun.points, nextPoint, delta);
+    return updateOffRoute(state.offRoute, state.ghostRun.points, nextPoint, delta, nextPoint.t);
+  }
+
+  /** Race lost (too far from the path for too long): stop it and show "Perdu". */
+  function loseRace() {
+    const state = get();
+    if (!state.isRunning) return;
+    set({ isRunning: false });
+    finalizeRace(state.checkpoints, { lost: true }).catch((err) => {
+      console.error('[GeoRace] finalizeRace failed:', err);
+    });
   }
 
   /**
    * Saves the run, computes race results, and marks the race as finished.
-   * Called automatically when all checkpoints are crossed.
+   * Called automatically when all checkpoints are crossed, or when the race is
+   * lost (`lost`: results only cover the checkpoints reached).
    */
-  async function finalizeRace(finalCheckpoints) {
+  async function finalizeRace(finalCheckpoints, { lost = false } = {}) {
     const state = get();
     // Clean up active timers / subscription
     state.watchSubscription?.remove();
@@ -298,14 +315,26 @@ export const useRunStore = create((set, get) => {
     const totalGhostTimeMs = state.ghostRun?.durationMs ?? 0;
     const totalDeltaMs = totalTimeMs - totalGhostTimeMs;
 
-    const checkpointStats = finalCheckpoints.map((cp, idx) => ({
-      index: idx + 1,
-      playerTimeMs: cp.playerTimeMs ?? 0,
-      ghostTimeMs: cp.ghostTimeMs ?? 0,
-      deltaMs: cp.deltaMs ?? 0,
-    }));
+    const checkpointStats = finalCheckpoints
+      .map((cp, idx) => ({
+        index: idx + 1,
+        reached: !!cp.reached,
+        playerTimeMs: cp.playerTimeMs ?? 0,
+        ghostTimeMs: cp.ghostTimeMs ?? 0,
+        deltaMs: cp.deltaMs ?? 0,
+      }))
+      .filter((cp) => !lost || cp.reached)
+      .map(({ reached, ...cp }) => cp);
 
     const raceResults = {
+      ...(lost
+        ? {
+            lost: true,
+            lostReason: 'off_route',
+            checkpointsReached: checkpointStats.length,
+            checkpointsTotal: finalCheckpoints.length,
+          }
+        : {}),
       totalTimeMs,
       totalGhostTimeMs,
       totalDeltaMs,
@@ -342,6 +371,8 @@ export const useRunStore = create((set, get) => {
       pausedMs: 0,
       pauseStartedAt: null,
       skipNextDistance: false,
+      offRoute: INITIAL_OFF_ROUTE,
+      activeCourseId: null,
     });
   }
 
@@ -439,6 +470,19 @@ export const useRunStore = create((set, get) => {
           accuracy: location.coords.accuracy ?? null,
           speed: location.coords.speed ?? null,
         };
+
+        if (isLost(offRoute, nextPoint.t)) {
+          set({
+            points: [...state.points, nextPoint],
+            distanceM: state.distanceM + delta,
+            elapsedMs: nextPoint.t,
+            lastLocation: newLocation,
+            lastUpdateMs: Date.now(),
+            offRoute,
+          });
+          loseRace();
+          return;
+        }
 
         if (allCrossed) {
           // Stop the run timer immediately so the elapsed time is frozen
@@ -745,6 +789,8 @@ export const useRunStore = create((set, get) => {
         watchSubscription: null,
         elapsedMs: Date.now() - state.startTime - state.pausedMs,
         pauseStartedAt: Date.now(),
+        // The "lost" countdown restarts after the pause
+        offRoute: { ...state.offRoute, farSinceT: null },
       });
       snapshotActiveRun();
       return { ok: true };
@@ -788,6 +834,19 @@ export const useRunStore = create((set, get) => {
             accuracy: location.coords.accuracy ?? null,
             speed: location.coords.speed ?? null,
           };
+
+          if (isLost(offRoute, nextPoint.t)) {
+            set({
+              points: [...current.points, nextPoint],
+              distanceM: current.distanceM + delta,
+              elapsedMs: nextPoint.t,
+              lastLocation: newLocation,
+              lastUpdateMs: Date.now(),
+              offRoute,
+            });
+            loseRace();
+            return;
+          }
 
           if (allCrossed) {
             set({

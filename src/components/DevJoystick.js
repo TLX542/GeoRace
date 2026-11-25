@@ -5,14 +5,17 @@ import {
   disableMockLocation,
   enableMockLocation,
   setMockPosition,
-  setMockSpeedMultiplier,
+  setMockSpeedKmh,
   setMockStick,
 } from '../services/mockLocation';
 import { EPITECH_NANCY_ANCHOR } from '../data/prefab-ghosts';
 
 const RADIUS = 50;
 const KNOB = 44;
-const SPEEDS = [1, 5, 20];
+// Speed at full stick. Kept under 43 km/h: faster points are dropped as GPS
+// jumps when a recording becomes a course (services/course.js)
+const SPEEDS_KMH = [6, 12, 20, 40];
+const DEFAULT_SPEED_IDX = 1;
 
 /**
  * Dev-only joystick that drives a simulated GPS position (see mockLocation).
@@ -21,7 +24,7 @@ const SPEEDS = [1, 5, 20];
  */
 export default function DevJoystick({ enabled, isRunning, raceStart }) {
   const [knob, setKnob] = useState({ x: 0, y: 0 });
-  const [speedIdx, setSpeedIdx] = useState(0);
+  const [speedIdx, setSpeedIdx] = useState(DEFAULT_SPEED_IDX);
 
   const responder = useRef(
     PanResponder.create({
@@ -63,9 +66,9 @@ export default function DevJoystick({ enabled, isRunning, raceStart }) {
   };
 
   const cycleSpeed = () => {
-    const next = (speedIdx + 1) % SPEEDS.length;
+    const next = (speedIdx + 1) % SPEEDS_KMH.length;
     setSpeedIdx(next);
-    setMockSpeedMultiplier(SPEEDS[next]);
+    setMockSpeedKmh(SPEEDS_KMH[next]);
   };
 
   return (
@@ -78,7 +81,7 @@ export default function DevJoystick({ enabled, isRunning, raceStart }) {
             </TouchableOpacity>
           ) : null}
           <TouchableOpacity style={styles.chip} onPress={cycleSpeed}>
-            <Text style={styles.chipText}>Vitesse x{SPEEDS[speedIdx]}</Text>
+            <Text style={styles.chipText}>Vitesse {SPEEDS_KMH[speedIdx]} km/h</Text>
           </TouchableOpacity>
           <View style={styles.base} {...responder.panHandlers}>
             <View style={[styles.knob, { transform: [{ translateX: knob.x }, { translateY: knob.y }] }]} />

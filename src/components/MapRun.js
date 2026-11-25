@@ -1,9 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import MapView, { Polyline, Marker } from 'react-native-maps';
 
-// Zoom used when following the runner (~200 m across)
-const FOLLOW_DELTA = 0.002;
+// Zoom used when following the user: close during a race, wider otherwise
+const FOLLOW_DELTA_RACING = 0.002; // ~200 m across
+const FOLLOW_DELTA_IDLE = 0.008; // ~800 m across
 
 export default function MapRun({
   startCoord,
@@ -11,43 +12,44 @@ export default function MapRun({
   ghostPosition,
   checkpoints,
   lastLocation,
-  onRecenter,
   simulatedPosition,
   trailPoints,
-  follow = false,
+  racing = false,
+  following = false,
+  onFollowingChange,
   children,
 }) {
   const mapRef = useRef(null);
-  // While `follow` is on (run in progress), the camera tracks lastLocation.
-  // Dragging the map pauses it so the user can look around; ⊙ resumes it.
-  const [following, setFollowing] = useState(true);
-  // The next camera move must also zoom (run start, ⊙). A single animation is
-  // used: two animations in the same render cancel each other.
-  const zoomNext = useRef(false);
+  // While `following`, the camera tracks lastLocation. It's controlled by the
+  // parent (survives map remounts): ⊙ toggles it, dragging the map turns it
+  // off, a race start turns it on.
+  // The next camera move must also zoom (follow turned on, race start/end).
+  // A single animation is used: two animations in the same render cancel each other.
+  const zoomNext = useRef(true);
 
   const zoomOn = (location) => {
     if (!location || !mapRef.current) return;
+    const delta = racing ? FOLLOW_DELTA_RACING : FOLLOW_DELTA_IDLE;
     mapRef.current.animateToRegion(
       {
         latitude: location.lat,
         longitude: location.lng,
-        latitudeDelta: FOLLOW_DELTA,
-        longitudeDelta: FOLLOW_DELTA,
+        latitudeDelta: delta,
+        longitudeDelta: delta,
       },
       400
     );
   };
 
-  // Run starts: (re)enable following, the next camera move zooms on the runner
+  // Race starts / ends: follow the runner, adapting the zoom
   useEffect(() => {
-    if (!follow) return;
-    setFollowing(true);
     zoomNext.current = true;
-  }, [follow]);
+    if (racing && !following) onFollowingChange?.(true);
+  }, [racing]);
 
   // Each new position: move the camera without changing the zoom the user picked
   useEffect(() => {
-    if (!follow || !following || !lastLocation || !mapRef.current) return;
+    if (!following || !lastLocation || !mapRef.current) return;
     if (zoomNext.current) {
       zoomNext.current = false;
       zoomOn(lastLocation);
@@ -57,10 +59,11 @@ export default function MapRun({
       { center: { latitude: lastLocation.lat, longitude: lastLocation.lng } },
       { duration: 400 }
     );
-  }, [follow, following, lastLocation?.lat, lastLocation?.lng]);
+  }, [following, racing, lastLocation?.lat, lastLocation?.lng]);
 
+  // Not following: show the selected race
   useEffect(() => {
-    if (!mapRef.current || follow) return;
+    if (!mapRef.current || following || racing) return;
     const base =
       startCoord ||
       (ghostPoints && ghostPoints.length > 0 ? ghostPoints[0] : null);
@@ -76,31 +79,13 @@ export default function MapRun({
     );
   }, [startCoord, ghostPoints]);
 
-  const handleRecenter = () => {
-    if (onRecenter) {
-      onRecenter();
+  const toggleFollowing = () => {
+    if (following) {
+      onFollowingChange?.(false);
       return;
     }
-    if (follow) {
-      if (following) {
-        zoomOn(lastLocation);
-      } else {
-        zoomNext.current = true;
-        setFollowing(true);
-      }
-      return;
-    }
-    if (lastLocation && mapRef.current) {
-      mapRef.current.animateToRegion(
-        {
-          latitude: lastLocation.lat,
-          longitude: lastLocation.lng,
-          latitudeDelta: 0.005,
-          longitudeDelta: 0.005,
-        },
-        400
-      );
-    }
+    zoomNext.current = true;
+    onFollowingChange?.(true);
   };
 
   return (
@@ -111,7 +96,7 @@ export default function MapRun({
         showsUserLocation={!simulatedPosition}
         showsMyLocationButton={false}
         onPanDrag={() => {
-          if (follow && following) setFollowing(false);
+          if (following) onFollowingChange?.(false);
         }}
         initialRegion={
           startCoord
@@ -173,10 +158,10 @@ export default function MapRun({
         ) : null}
       </MapView>
       <TouchableOpacity
-        style={[styles.recenterButton, follow && !following && styles.recenterPaused]}
-        onPress={handleRecenter}
+        style={[styles.recenterButton, following && styles.recenterActive]}
+        onPress={toggleFollowing}
       >
-        <Text style={[styles.recenterIcon, follow && !following && styles.recenterIconPaused]}>⊙</Text>
+        <Text style={[styles.recenterIcon, following && styles.recenterIconActive]}>⊙</Text>
       </TouchableOpacity>
       {children}
     </View>
@@ -210,11 +195,11 @@ const styles = StyleSheet.create({
     fontSize: 18,
     color: '#333',
   },
-  // Following paused during a run: highlight the button to resume it
-  recenterPaused: {
+  // Following on
+  recenterActive: {
     backgroundColor: '#4A90E2',
   },
-  recenterIconPaused: {
+  recenterIconActive: {
     color: '#FFFFFF',
   },
   simulatedDot: {

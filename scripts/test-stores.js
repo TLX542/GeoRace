@@ -317,7 +317,7 @@ test('gps simulé: on -> location service returns the simulated position', async
   assert.equal((await realLocation.getLastKnownLocation()).coords.longitude, start.lng);
 });
 
-test('gps simulé: joystick north moves ~1.5 m per tick at x1, watch receives it', async () => {
+test('gps simulé: joystick north at 12 km/h moves ~1.7 m per tick, watch receives it', async () => {
   const seen = [];
   const sub = await realLocation.startLocationWatch((l) => seen.push(l.coords));
   const before = (await realLocation.getCurrentLocation()).coords;
@@ -327,25 +327,25 @@ test('gps simulé: joystick north moves ~1.5 m per tick at x1, watch receives it
   const after = (await realLocation.getCurrentLocation()).coords;
   sub.remove();
   const moved = distanceMeters({ lat: before.latitude, lng: before.longitude }, { lat: after.latitude, lng: after.longitude });
-  assert(moved > 2.5 && moved < 3.5, `moved ${moved.toFixed(2)} m, expected ~3 m`);
+  assert(moved > 2.8 && moved < 3.9, `moved ${moved.toFixed(2)} m, expected ~3.3 m (2 ticks at 12 km/h)`);
   assert(after.latitude > before.latitude, 'went north');
   assert(Math.abs(after.longitude - before.longitude) < 1e-9, 'no east/west drift');
   assert(seen.length >= 2, 'watch got the positions');
 });
 
-test('gps simulé: x20 speed and teleport', async () => {
-  mockGps.setMockSpeedMultiplier(20);
+test('gps simulé: 40 km/h and teleport', async () => {
+  mockGps.setMockSpeedKmh(40);
   const before = (await realLocation.getCurrentLocation()).coords;
   mockGps.setMockStick(1, 0);
-  await sleep(600);
+  await sleep(1100);
   mockGps.setMockStick(0, 0);
   const after = (await realLocation.getCurrentLocation()).coords;
   const moved = distanceMeters({ lat: before.latitude, lng: before.longitude }, { lat: after.latitude, lng: after.longitude });
-  assert(moved > 25, `moved ${moved.toFixed(1)} m at x20`);
+  assert(moved > 9.5 && moved < 12.5, `moved ${moved.toFixed(1)} m in 2 ticks at 40 km/h (~11.1 m)`);
   assert(after.longitude > before.longitude, 'went east');
   mockGps.setMockPosition({ lat: 1, lng: 2 });
   assert.equal((await realLocation.getCurrentLocation()).coords.latitude, 1);
-  mockGps.setMockSpeedMultiplier(1);
+  mockGps.setMockSpeedKmh(12);
 });
 
 test('gps simulé: off again -> back to real GPS, listeners told', async () => {
@@ -603,47 +603,77 @@ test('hors parcours: >20 m = off route, stretches and total, validity rules', as
   assert.equal(offRouteLib.offRouteSummary({ ...st, totalM: 160 }, 1000).valid, false, 'total > 15 %');
 });
 
-test('hors parcours e2e: shortcut through the middle of a U course -> warning + race not validated', async () => {
-  const mockGps = require(path.join(SRC, 'services/mockLocation.js'));
+/**
+ * Races a straight 600 m course (east) with the simulated GPS. `path(x)` gives
+ * the runner's offset north of the course (m) at x m along it; 5 m every 2 s.
+ * Returns the store state at the end (race finished or lost).
+ */
+async function raceStraightCourse(name, path, { onStep } = {}) {
+  const mockGps = require(path_.join(SRC, 'services/mockLocation.js'));
   const realNow = Date.now;
   let clock;
-  const line = (a, b, step = 5) => {
-    const n = Math.max(1, Math.round(distanceMeters(a, b) / step));
-    return Array.from({ length: n }, (_, i) => ({ lat: a.lat + ((b.lat - a.lat) * (i + 1)) / n, lng: a.lng + ((b.lng - a.lng) * (i + 1)) / n }));
-  };
-  let sawWarning = false;
-  const walk = async (pts) => {
-    for (const p of pts) {
-      clock += 2000;
-      mockGps.setMockPosition(p);
-      await sleep(1);
-      if (store.getState().offRoute.current) sawWarning = true;
-    }
-  };
   try {
-    const draft = await courseLib.buildCourseDraft({ points: track([[0, 200], [200, 0], [0, -200]]) }, [], { snap: false });
-    const course = await useCourseStore.getState().createCourse('U test', draft);
-    const cps = course.checkpoints;
-    store.setState({ ghostMode: `course:${course.id}`, isRunning: false, starting: false, raceFinished: false });
+    const draft = await courseLib.buildCourseDraft({ points: track([[600, 0]]) }, [], { snap: false });
+    const course = await useCourseStore.getState().createCourse(name, draft);
+    store.setState({ ghostMode: `course:${course.id}`, isRunning: false, starting: false, raceFinished: false, raceResults: null });
     mockGps.enableMockLocation(ORIGIN);
     assert.equal((await store.getState().startRun()).ok, true);
     await sleep(5300);
     clock = realNow();
     Date.now = () => clock;
-    // straight lines between the checkpoints = cutting the corners of the U
-    for (let i = 1; i < cps.length; i++) await walk(line(cps[i - 1], cps[i]));
+    for (let x = 5; x <= 600 && store.getState().isRunning; x += 5) {
+      clock += 2000;
+      mockGps.setMockPosition(offsetLatLng(ORIGIN, x, path(x)));
+      await sleep(1);
+      if (onStep) onStep(store.getState(), x);
+    }
     await sleep(50);
-    const s = store.getState();
-    assert.equal(s.raceFinished, true, 'checkpoints crossed');
-    assert(sawWarning, '"Hors parcours" shown');
-    assert.equal(s.raceResults.offRoute.valid, false, 'not validated');
-    assert(s.raceResults.offRoute.maxStretchM > offRouteLib.MAX_OFF_ROUTE_STRETCH_M);
+    return store.getState();
   } finally {
     Date.now = realNow;
     mockGps.disableMockLocation();
     const st = store.getState();
     if (st.timerId) clearInterval(st.timerId);
   }
+}
+const path_ = path;
+
+test('hors parcours e2e: 25 m off for 150 m -> warning, finished but not validated', async () => {
+  let sawWarning = false;
+  // after the middle checkpoint (~300 m), which must be crossed within 20 m
+  const s = await raceStraightCourse('Ligne 1', (x) => (x > 320 && x <= 470 ? 25 : 0), {
+    onStep: (st) => { if (st.offRoute.current) sawWarning = true; },
+  });
+  assert(sawWarning, '"Hors parcours" shown');
+  assert.equal(s.raceFinished, true);
+  assert(!s.raceResults.lost, 'never > 30 m: not lost');
+  assert.equal(s.raceResults.offRoute.valid, false, 'stretch > 100 m: not validated');
+});
+
+test('perdu e2e: > 30 m for more than 5 s -> countdown, race stopped, "Perdu" saved', async () => {
+  const countdowns = new Set();
+  const runsBefore = server.runs.length;
+  const s = await raceStraightCourse('Ligne 2', (x) => (x > 200 ? 40 : 0), {
+    onStep: (st) => {
+      const ms = offRouteLib.lostCountdownMs(st.offRoute, st.elapsedMs);
+      if (ms != null && st.isRunning) countdowns.add(Math.ceil(ms / 1000));
+    },
+  });
+  assert([5, 3, 1].every((n) => countdowns.has(n)), `countdown seen: ${[...countdowns]}`);
+  assert.equal(s.isRunning, false, 'race stopped');
+  assert.equal(s.raceFinished, true, 'results screen shown');
+  assert.equal(s.raceResults.lost, true);
+  assert.equal(s.raceResults.lostReason, 'off_route');
+  assert(s.raceResults.checkpointsReached < s.raceResults.checkpointsTotal);
+  assert.equal(server.runs.length, runsBefore + 1, 'run saved');
+  assert.equal(server.runs[server.runs.length - 1].raceResults.lost, true);
+});
+
+test('perdu e2e: > 30 m for 4 s then back on the path -> not lost', async () => {
+  // 40 m off for 10 m = 2 points = 4 s, then back
+  const s = await raceStraightCourse('Ligne 3', (x) => (x > 200 && x <= 210 ? 40 : 0));
+  assert.equal(s.raceFinished, true);
+  assert(!s.raceResults.lost);
 });
 
 (async () => {

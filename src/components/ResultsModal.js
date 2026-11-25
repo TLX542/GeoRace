@@ -39,15 +39,27 @@ export default function ResultsModal({ visible, results, onDismiss }) {
   } = results;
 
   const beatGhost = totalDeltaMs < 0;
+  // Race lost: the runner stayed too far from the path (see services/offRoute)
+  const lost = !!results.lost;
 
   return (
     <Modal visible={visible} animationType="slide" transparent={false} onRequestClose={onDismiss}>
       <View style={styles.root}>
         <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
           {/* Header */}
-          <Text style={styles.header}>🏁 Race Complete!</Text>
+          <Text style={styles.header}>{lost ? '💀 Perdu !' : '🏁 Race Complete!'}</Text>
 
-          {results.offRoute && !results.offRoute.valid ? (
+          {lost ? (
+            <View style={styles.invalid}>
+              <Text style={styles.invalidTitle}>Tu t'es perdu en route</Text>
+              <Text style={styles.invalidText}>
+                Tu es resté à plus de 30 m du parcours pendant plus de 5 secondes. Checkpoints atteints :{' '}
+                {results.checkpointsReached}/{results.checkpointsTotal}.
+              </Text>
+            </View>
+          ) : null}
+
+          {!lost && results.offRoute && !results.offRoute.valid ? (
             <View style={styles.invalid}>
               <Text style={styles.invalidTitle}>⚠️ Course non validée</Text>
               <Text style={styles.invalidText}>
@@ -63,22 +75,26 @@ export default function ResultsModal({ visible, results, onDismiss }) {
               <Text style={styles.cardLabel}>Your time</Text>
               <Text style={styles.cardValue}>{formatDuration(totalTimeMs)}</Text>
             </View>
-            <View style={styles.card}>
-              <Text style={styles.cardLabel}>Ghost time</Text>
-              <Text style={styles.cardValue}>{formatDuration(totalGhostTimeMs)}</Text>
-            </View>
+            {!lost ? (
+              <View style={styles.card}>
+                <Text style={styles.cardLabel}>Ghost time</Text>
+                <Text style={styles.cardValue}>{formatDuration(totalGhostTimeMs)}</Text>
+              </View>
+            ) : null}
           </View>
 
           <View style={styles.cardRow}>
-            <View style={styles.card}>
-              <Text style={styles.cardLabel}>vs Ghost</Text>
-              <Text style={[styles.cardValue, beatGhost ? styles.ahead : styles.behind]}>
-                {formatDelta(totalDeltaMs)}
-              </Text>
-              <Text style={[styles.cardCaption, beatGhost ? styles.ahead : styles.behind]}>
-                {beatGhost ? 'Beat ghost 🎉' : 'Ghost was faster'}
-              </Text>
-            </View>
+            {!lost ? (
+              <View style={styles.card}>
+                <Text style={styles.cardLabel}>vs Ghost</Text>
+                <Text style={[styles.cardValue, beatGhost ? styles.ahead : styles.behind]}>
+                  {formatDelta(totalDeltaMs)}
+                </Text>
+                <Text style={[styles.cardCaption, beatGhost ? styles.ahead : styles.behind]}>
+                  {beatGhost ? 'Beat ghost 🎉' : 'Ghost was faster'}
+                </Text>
+              </View>
+            ) : null}
             <View style={styles.card}>
               <Text style={styles.cardLabel}>Avg pace</Text>
               <Text style={styles.cardValue}>{avgPace} /km</Text>

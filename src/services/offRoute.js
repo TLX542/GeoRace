@@ -10,11 +10,16 @@ import { toRad } from '../utils/distance';
  * off-route distance exceeds MAX_OFF_ROUTE_RATIO of the race. The thresholds
  * leave room for urban GPS drift (15-20 m).
  *
+ * Racing against a ghost, staying more than LOST_DISTANCE_M away for
+ * LOST_DELAY_MS (race time, pauses excluded) loses the race.
+ *
  * Client-side only for now: the server-side check belongs to the future anticheat.
  */
 export const OFF_ROUTE_DISTANCE_M = 20;
 export const MAX_OFF_ROUTE_STRETCH_M = 100;
 export const MAX_OFF_ROUTE_RATIO = 0.15;
+export const LOST_DISTANCE_M = 30;
+export const LOST_DELAY_MS = 5000;
 
 const EARTH_RADIUS_M = 6378137;
 
@@ -50,6 +55,7 @@ export const INITIAL_OFF_ROUTE = {
   stretchM: 0, // distance run in the current off-route stretch
   totalM: 0, // total distance run off route
   maxStretchM: 0, // longest off-route stretch
+  farSinceT: null, // race time (ms) since when the runner is > LOST_DISTANCE_M away
 };
 
 /**
@@ -59,12 +65,14 @@ export const INITIAL_OFF_ROUTE = {
  * @param {Array<{lat, lng}>} route - race path
  * @param {{lat, lng}} point - new position
  * @param {number} deltaM - distance run since the previous point
+ * @param {number} t - race time of the point (ms, pauses excluded)
  */
-export function updateOffRoute(prev, route, point, deltaM) {
+export function updateOffRoute(prev, route, point, deltaM, t = 0) {
   const distanceM = distanceToRoute(route, point);
   if (distanceM <= OFF_ROUTE_DISTANCE_M) {
-    return { ...prev, current: false, distanceM, stretchM: 0 };
+    return { ...prev, current: false, distanceM, stretchM: 0, farSinceT: null };
   }
+  const farSinceT = distanceM > LOST_DISTANCE_M ? (prev.farSinceT ?? t) : null;
   const stretchM = (prev.current ? prev.stretchM : 0) + deltaM;
   return {
     current: true,
@@ -72,7 +80,18 @@ export function updateOffRoute(prev, route, point, deltaM) {
     stretchM,
     totalM: prev.totalM + deltaM,
     maxStretchM: Math.max(prev.maxStretchM, stretchM),
+    farSinceT,
   };
+}
+
+/** Ms left before the race is lost (null when not too far from the path). */
+export function lostCountdownMs(state, t) {
+  if (state?.farSinceT == null) return null;
+  return Math.max(0, LOST_DELAY_MS - (t - state.farSinceT));
+}
+
+export function isLost(state, t) {
+  return lostCountdownMs(state, t) === 0;
 }
 
 /** Summary stored in raceResults.offRoute. */

@@ -12,18 +12,28 @@ export async function ensureLocationPermissions() {
   return enabled;
 }
 
-export async function startLocationWatch(onLocation) {
+/**
+ * @param {{precise?: boolean}} options - precise (default): run tracking,
+ *        every 500 ms; otherwise a lighter watch (map following outside a run)
+ */
+export async function startLocationWatch(onLocation, { precise = true } = {}) {
   if (isMockLocationEnabled()) {
     return subscribeMockLocation((location) => {
       if (location) onLocation(location);
     });
   }
   return Location.watchPositionAsync(
-    {
-      accuracy: Location.Accuracy.BestForNavigation,
-      timeInterval: 500,
-      distanceInterval: 0,
-    },
+    precise
+      ? {
+          accuracy: Location.Accuracy.BestForNavigation,
+          timeInterval: 500,
+          distanceInterval: 0,
+        }
+      : {
+          accuracy: Location.Accuracy.Balanced,
+          timeInterval: 2000,
+          distanceInterval: 5,
+        },
     onLocation
   );
 }

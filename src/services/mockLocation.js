@@ -8,18 +8,21 @@ import { offsetLatLng } from '../utils/distance';
  * Emits an expo-location-like object every TICK_MS, like a real watch.
  */
 const TICK_MS = 500;
-const BASE_SPEED_MPS = 3; // ~10.8 km/h at full stick, x speed multiplier
 
 let enabled = false;
 let position = null; // { lat, lng }
 let stick = { x: 0, y: 0 }; // -1..1, y > 0 = north
-let speedMultiplier = 1;
+let speedKmh = 12; // at full stick
 let timer = null;
 const listeners = new Set();
 
+function maxSpeedMps() {
+  return speedKmh / 3.6;
+}
+
 function currentSpeedMps() {
   const magnitude = Math.min(1, Math.hypot(stick.x, stick.y));
-  return magnitude * BASE_SPEED_MPS * speedMultiplier;
+  return magnitude * maxSpeedMps();
 }
 
 function toLocation() {
@@ -39,7 +42,7 @@ function toLocation() {
 
 function tick() {
   if (!position) return;
-  const dist = BASE_SPEED_MPS * speedMultiplier * (TICK_MS / 1000);
+  const dist = maxSpeedMps() * (TICK_MS / 1000);
   if (stick.x || stick.y) {
     position = offsetLatLng(position, stick.x * dist, stick.y * dist);
   }
@@ -82,8 +85,9 @@ export function setMockStick(x, y) {
   stick = { x, y };
 }
 
-export function setMockSpeedMultiplier(multiplier) {
-  speedMultiplier = multiplier;
+/** Speed (km/h) reached with the stick fully pushed. */
+export function setMockSpeedKmh(kmh) {
+  speedKmh = kmh;
 }
 
 /** Subscribes to simulated positions; receives null when the mock is turned off. */
