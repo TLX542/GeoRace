@@ -12,12 +12,12 @@ Branche temporaire pour fiabiliser l'enregistrement des runs. Partie de `backend
 npm run test:stores
 ```
 
-Ce script charge les vrais `runStore.js`, `storage.js` et `authStore.js`, avec AsyncStorage en mémoire, un faux serveur qu'on peut couper et un faux compte connecté. Il couvre 32 scénarios :
+Ce script charge les vrais `runStore.js`, `storage.js` et `authStore.js`, avec AsyncStorage en mémoire, un faux serveur qu'on peut couper et un faux compte connecté. Il couvre 34 scénarios :
 - runs : file hors-ligne, renvoi sans doublon, changement de compte, 400, récupération après crash (Reprendre / Enregistrer / Supprimer) ;
 - auth : session gardée au redémarrage, démarrage sans backend, token rejeté, déconnexion ;
-- GPS simulé : bascule réel/simulé, déplacement au joystick, vitesse x20, téléportation ;
+- GPS simulé : bascule réel/simulé, déplacement au joystick, vitesses en km/h, téléportation ;
 - parcours : nettoyage et lissage du GPS, placement des checkpoints, recalage OSRM (limites du serveur, 429, serveur coupé), et un scénario complet : enregistrer une boucle au GPS simulé → créer le parcours → le courir, avec une course qui ne se termine qu'à l'arrivée ;
-- règle « rester sur le tracé » : distance au tracé, sorties, validité, et un raccourci au milieu d'un parcours en U qui doit être non validé.
+- règle « rester sur le tracé » : distance au tracé, sorties, validité, et trois courses : 25 m hors tracé pendant 150 m (finie mais non validée), plus de 30 m pendant plus de 5 s (perdue, avec décompte), plus de 30 m pendant 4 s puis retour (pas perdue).
 
 ### Sur l'appli Expo (téléphone)
 
@@ -47,7 +47,7 @@ Il n'y a plus d'IP à configurer : en dev, l'app déduit l'IP du PC depuis Metro
 2. Choisis un parcours :
    - parcours de Nancy : appuie sur **« Aller au départ »** pour être téléporté au départ ;
    - Settings → « Parcours de test (départ ici) » : le ghost part de ta position simulée.
-3. **Start**, puis déplace-toi avec le joystick (haut = nord). **« Vitesse x1 / x5 / x20 »** change la vitesse : x1 ≈ 11 km/h à fond, x20 pour traverser vite un parcours.
+3. **Start**, puis déplace-toi avec le joystick (haut = nord). **« Vitesse … km/h »** fait défiler 6 / 12 / 20 / 40 km/h (vitesse avec le joystick à fond). On reste sous 43 km/h : au-delà, la création de parcours rejette les points comme des sauts GPS.
 
 Le GPS simulé ne peut pas être activé ou désactivé pendant une course : la course reste sur la source (réelle ou simulée) choisie au départ.
 
@@ -180,11 +180,15 @@ Un joueur enregistre un tracé, qui devient une course qu'il peut ensuite courir
 
 Le recalage est donc séquentiel (~6 requêtes par km, quelques secondes), avec une nouvelle tentative sur 429 et un abandon après 3 échecs d'affilée.
 
-## 9. Carte qui suit le coureur
+## 9. Carte qui suit le joueur
 
-Pendant une course (décompte compris), y compris pendant l'enregistrement d'un parcours, la carte zoome sur ta position (~200 m de large) et la suit à chaque point GPS.
+- Le **bouton ⊙** (en bas à gauche de la carte) **active ou coupe le suivi**. Il est **bleu quand le suivi est actif**, et le suivi est actif par défaut. Faire glisser la carte le coupe.
+- **En course** (décompte compris), y compris pendant l'enregistrement d'un parcours, la carte zoome à ~200 m de large. Le suivi se réactive automatiquement au Start.
+- **Hors course**, le suivi est plus large (~800 m). La position vient d'un GPS plus économe (précision normale, toutes les 2 s, actif seulement quand le suivi est activé). Avec le joystick, c'est la position simulée.
+- Après le zoom initial, la carte garde le niveau de zoom que tu choisis. Suivi coupé : en changeant de parcours, la carte montre son départ.
+- L'état du suivi vit dans `RunScreen`, ce qui lui permet de survivre au rechargement de la carte quand on change de parcours.
 
-*Correctif :* le zoom ne s'appliquait jamais. Deux animations partaient dans le même rendu, « zoomer » puis « recentrer en gardant le zoom actuel », et la seconde annulait la première. Il n'y a plus qu'une seule animation. Après le zoom initial, elle garde le niveau de zoom que tu choisis. Faire glisser la carte met le suivi en pause pour regarder ailleurs ; le bouton ⊙ devient bleu, et un appui dessus relance le suivi et re-zoome.
+*Correctif :* le zoom ne s'appliquait jamais. Deux animations partaient dans le même rendu, « zoomer » puis « recentrer en gardant le zoom actuel », et la seconde annulait la première. Il n'y a plus qu'une seule animation par mouvement de caméra.
 
 ## 10. Règle de course : rester sur le tracé
 
@@ -193,6 +197,12 @@ Pendant une course, l'app mesure à chaque point GPS la distance au **tracé** d
 - **Course non validée** si une sortie dépasse **100 m parcourus d'affilée** (raccourci), ou si le total parcouru hors tracé dépasse **15 %** du parcours.
 - L'écran de résultats affiche « ⚠️ Course non validée » avec les distances. Le résumé est enregistré dans `raceResults.offRoute` (`totalM`, `maxStretchM`, `valid`), et il est conservé en cas de crash ou de reprise.
 - Les seuils sont dans `src/services/offRoute.js`.
+
+**Perdu :** contre un ghost, rester à **plus de 30 m** du tracé pendant **plus de 5 s** fait perdre la course.
+- Le bandeau passe au rouge avec un **décompte 5…1**. Le temps est celui du chrono : les pauses ne comptent pas et remettent le décompte à zéro.
+- À 0, la course s'arrête et l'écran de fin affiche **« 💀 Perdu ! »** avec les checkpoints atteints.
+- Le run est enregistré avec `raceResults.lost = true` et `lostReason = 'off_route'`.
+- La défaite se déclenche même si le GPS ne renvoie plus de position : le chrono la vérifie chaque seconde.
 
 **Vérifié côté app seulement pour l'instant.** Le contrôle côté serveur (recalculer à partir des `points` envoyés au lieu de faire confiance à `valid`) fera partie de l'anticheat.
 
@@ -210,14 +220,14 @@ Pendant une course, l'app mesure à chaque point GPS la distance au **tracé** d
 | `src/stores/runStore.js` | `syncPendingRuns`, `loadRuns`, `clientId` par course, snapshot dans le timer, `saveRecoveredRun`, `resumeRecoveredRun`, `discardRecoveredRun`, fix `get().reloadRuns()`, runs en attente liés au compte (`userId`), enregistrement de parcours (`startRun({recordCourse})`, `dropCourseCheckpoint`, `courseDraftSource`), course sur un parcours (`course:<id>`, `ghostT`, `courseId`), précision GPS `acc` sur les points |
 | `src/screens/RunScreen.js` | alerte « Course interrompue », pause branchée, fix `buildGhostFromPrefabAsync`, joystick de test, « Créer un parcours », preview des parcours |
 | `src/components/RunControls.js` | boutons Pause / Reprendre + Stop, « Créer un parcours », « Checkpoint », « Terminer », bandeau d'enregistrement |
-| `src/services/mockLocation.js` | nouveau : GPS simulé (dev) |
-| `src/services/location.js` | renvoie la position simulée quand le GPS simulé est actif |
-| `src/components/DevJoystick.js` | nouveau : joystick de test (dev) |
-| `src/components/MapRun.js` | point violet pour la position simulée, `children` pour les overlays, tracé rouge pendant l'enregistrement d'un parcours, suivi du coureur (`follow`) |
+| `src/services/mockLocation.js` | nouveau : GPS simulé (dev), vitesse en km/h |
+| `src/services/location.js` | renvoie la position simulée quand le GPS simulé est actif ; suivi GPS léger hors course (`precise: false`) |
+| `src/components/DevJoystick.js` | nouveau : joystick de test (dev), vitesses 6/12/20/40 km/h |
+| `src/components/MapRun.js` | point violet pour la position simulée, `children` pour les overlays, tracé rouge pendant l'enregistrement d'un parcours, suivi du joueur (`racing`, `following`, bouton ⊙) |
 | `src/services/course.js` | nouveau : nettoyage, lissage, rééchantillonnage, checkpoints, construction d'un parcours |
-| `src/services/offRoute.js` | nouveau : règle « rester à 20 m du tracé » (distance, sorties, validité) |
-| `src/components/OffRouteBanner.js` | nouveau : bandeau « Hors parcours » |
-| `src/components/ResultsModal.js` | avertissement « Course non validée » |
+| `src/services/offRoute.js` | nouveau : règle « rester à 20 m du tracé » (distance, sorties, validité), défaite à 30 m pendant 5 s |
+| `src/components/OffRouteBanner.js` | nouveau : bandeau « Hors parcours » (orange) et décompte avant défaite (rouge) |
+| `src/components/ResultsModal.js` | avertissement « Course non validée », écran « Perdu ! » |
 | `src/services/routing.js` | recalage OSRM `matchTrace` (paquets de 10, séquentiel, 429, abandon) |
 | `src/stores/courseStore.js` | nouveau : parcours du joueur (chargement, création, suppression) |
 | `src/components/CourseDraftModal.js` | nouveau : écran « Nouveau parcours » (carte, légende, nom, création) |
@@ -231,7 +241,7 @@ Pendant une course, l'app mesure à chaque point GPS la distance au **tracé** d
 
 - ✅ Backend sur la vraie DB : 1er `POST` en 201 ; renvoi du même `clientId` en 200 avec le même id ; `clientId` invalide en 400 ; sans `clientId`, deux 201 ; `GET /runs` en camelCase. L'utilisateur de test a été supprimé.
 - ✅ Les UUID générés passent la validation serveur (10 000 tirages, tous uniques).
-- ✅ `npm run test:stores` : 32/32 scénarios passent.
+- ✅ `npm run test:stores` : 34/34 scénarios passent.
 - ✅ Routes `/courses` testées sur la vraie DB : création, validation (nom, au moins 2 checkpoints), isolation entre comptes (404 pour un autre compte), `courseId` d'un run ignoré si le parcours appartient à un autre compte, remis à null à la suppression du parcours. Utilisateurs de test supprimés.
 - ✅ Recalage sur le vrai serveur OSRM, tracé de la rue autour d'Epitech Nancy avec ±8 m de bruit : paquets acceptés avec une confiance de 0,85 à 0,98. Écart à la rue p50 de 1,6 m → 1,1 m, longueur 462 m pour 494 m réels (contre 1 226 m sans lissage). Validation interrompue quand le serveur a bloqué mon IP : **à revérifier sur téléphone**. Les 3 tests liés aux bugs d'auth échouent bien avec l'ancien `authStore.js`.
 - ✅ `npx expo export` : l'app compile entièrement avec Metro (Android avant l'alignement des deps, iOS après, avec Node 22).
@@ -255,3 +265,4 @@ Pendant une course, l'app mesure à chaque point GPS la distance au **tracé** d
 - **2026-11-25 :** création de parcours (enregistrement avec checkpoints manuels et automatiques, arrivée obligatoire, nettoyage et lissage du GPS, recalage sur les chemins via OSRM), « Mes parcours », course sur un parcours, table `courses`.
 - **2026-11-25 :** la carte zoome sur le coureur et le suit pendant une course (pause en faisant glisser, ⊙ pour reprendre).
 - **2026-11-25 :** correctif du zoom de suivi (deux animations qui s'annulaient) ; règle « rester à 20 m du tracé » avec bandeau et course non validée.
+- **2026-11-25 :** suivi de la carte hors course (bouton ⊙ pour l'activer ou le couper, zoom plus large) ; vitesses du joystick en km/h ; défaite si on reste à plus de 30 m du tracé pendant plus de 5 s (décompte + écran « Perdu ! »).
