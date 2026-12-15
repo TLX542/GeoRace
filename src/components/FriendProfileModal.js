@@ -52,7 +52,7 @@ export default function FriendProfileModal({ friend, onClose }) {
             <Text style={styles.avatarText}>{friend?.username.charAt(0).toUpperCase()}</Text>
           </View>
           <Text style={styles.name}>{friend?.username}</Text>
-          {friend ? (
+          {friend?.since ? (
             <Text style={styles.subtitle}>Amis depuis le {new Date(friend.since).toLocaleDateString()}</Text>
           ) : null}
         </View>

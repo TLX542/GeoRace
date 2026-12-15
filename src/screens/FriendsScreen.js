@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
+import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../stores/authStore';
 import { useFriendStore } from '../stores/friendStore';
 import FriendProfileModal from '../components/FriendProfileModal';
@@ -68,7 +69,13 @@ export default function FriendsScreen() {
   const renderResultAction = (user) => {
     switch (user.relation) {
       case 'friend':
-        return <Text style={styles.tag}>Ami</Text>;
+        return (
+          <SmallButton
+            label="Voir"
+            secondary
+            onPress={() => setOpenFriend(friends.find((f) => f.id === user.id) || user)}
+          />
+        );
       case 'outgoing':
         return <Text style={styles.tag}>Envoyée</Text>;
       case 'incoming':
@@ -82,80 +89,86 @@ export default function FriendsScreen() {
     Share.share({ message: `Ajoute-moi sur GeoRace ! Mon code ami : ${formatFriendCode(friendCode)}` });
   };
 
+  // The friend page Modal stays outside the ScrollView: a Modal nested in a
+  // ScrollView may not show on some platforms.
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-      {friendCode ? (
-        <View style={styles.codeCard}>
-          <View style={styles.rowText}>
-            <Text style={styles.codeLabel}>Mon code ami</Text>
-            <Text style={styles.code} selectable>{formatFriendCode(friendCode)}</Text>
+    <View style={styles.container}>
+      <ScrollView style={styles.container} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        {friendCode ? (
+          <View style={styles.codeCard}>
+            <View style={styles.rowText}>
+              <Text style={styles.codeLabel}>Mon code ami</Text>
+              <Text style={styles.code} selectable>{formatFriendCode(friendCode)}</Text>
+            </View>
+            <SmallButton label="Partager" onPress={shareCode} />
           </View>
-          <SmallButton label="Partager" onPress={shareCode} />
-        </View>
-      ) : null}
+        ) : null}
 
-      <TextInput
-        style={styles.input}
-        placeholder="Pseudo ou code ami"
-        placeholderTextColor="#999"
-        value={query}
-        onChangeText={setQuery}
-        autoCapitalize="none"
-        autoCorrect={false}
-      />
-      {searching ? <ActivityIndicator style={styles.spinner} color="#111" /> : null}
-      {!searching && query.trim().length >= 2 && results.length === 0 ? (
-        <Text style={styles.empty}>Aucun joueur trouvé.</Text>
-      ) : null}
-      {results.map((user) => (
-        <Row key={user.id} name={user.username}>
-          {renderResultAction(user)}
-        </Row>
-      ))}
+        <TextInput
+          style={styles.input}
+          placeholder="Pseudo ou code ami"
+          placeholderTextColor="#999"
+          value={query}
+          onChangeText={setQuery}
+          autoCapitalize="none"
+          autoCorrect={false}
+        />
+        {searching ? <ActivityIndicator style={styles.spinner} color="#111" /> : null}
+        {!searching && query.trim().length >= 2 && results.length === 0 ? (
+          <Text style={styles.empty}>Aucun joueur trouvé.</Text>
+        ) : null}
+        {results.map((user) => (
+          <Row key={user.id} name={user.username}>
+            {renderResultAction(user)}
+          </Row>
+        ))}
 
-      {incoming.length > 0 ? (
-        <>
-          <Text style={styles.section}>Demandes reçues ({incoming.length})</Text>
-          {incoming.map((user) => (
-            <Row key={user.id} name={user.username}>
-              <SmallButton label="Accepter" onPress={() => run(() => accept(user.id))} />
-              <SmallButton label="Refuser" secondary onPress={() => run(() => remove(user.id))} />
+        {incoming.length > 0 ? (
+          <>
+            <Text style={styles.section}>Demandes reçues ({incoming.length})</Text>
+            {incoming.map((user) => (
+              <Row key={user.id} name={user.username}>
+                <SmallButton label="Accepter" onPress={() => run(() => accept(user.id))} />
+                <SmallButton label="Refuser" secondary onPress={() => run(() => remove(user.id))} />
+              </Row>
+            ))}
+          </>
+        ) : null}
+
+        {outgoing.length > 0 ? (
+          <>
+            <Text style={styles.section}>Demandes envoyées</Text>
+            {outgoing.map((user) => (
+              <Row key={user.id} name={user.username}>
+                <SmallButton label="Annuler" secondary onPress={() => run(() => remove(user.id))} />
+              </Row>
+            ))}
+          </>
+        ) : null}
+
+        <Text style={styles.section}>Mes amis ({friends.length})</Text>
+        {loading && friends.length === 0 ? <ActivityIndicator style={styles.spinner} color="#111" /> : null}
+        {!loading && friends.length === 0 ? (
+          <Text style={styles.empty}>Pas encore d'amis. Cherche un joueur par son pseudo ou son code ami pour l'ajouter.</Text>
+        ) : null}
+        {friends.map((friend) => (
+          <TouchableOpacity
+            key={friend.id}
+            onPress={() => setOpenFriend(friend)}
+            onLongPress={() => handleRemoveFriend(friend)}
+          >
+            <Row name={friend.username} subtitle={`Amis depuis le ${new Date(friend.since).toLocaleDateString()}`}>
+              <Ionicons name="chevron-forward" size={20} color="#999" />
             </Row>
-          ))}
-        </>
-      ) : null}
-
-      {outgoing.length > 0 ? (
-        <>
-          <Text style={styles.section}>Demandes envoyées</Text>
-          {outgoing.map((user) => (
-            <Row key={user.id} name={user.username}>
-              <SmallButton label="Annuler" secondary onPress={() => run(() => remove(user.id))} />
-            </Row>
-          ))}
-        </>
-      ) : null}
-
-      <Text style={styles.section}>Mes amis ({friends.length})</Text>
-      {loading && friends.length === 0 ? <ActivityIndicator style={styles.spinner} color="#111" /> : null}
-      {!loading && friends.length === 0 ? (
-        <Text style={styles.empty}>Pas encore d'amis. Cherche un joueur par son pseudo ou son code ami pour l'ajouter.</Text>
-      ) : null}
-      {friends.map((friend) => (
-        <TouchableOpacity
-          key={friend.id}
-          onPress={() => setOpenFriend(friend)}
-          onLongPress={() => handleRemoveFriend(friend)}
-        >
-          <Row name={friend.username} subtitle={`Amis depuis le ${new Date(friend.since).toLocaleDateString()}`} />
-        </TouchableOpacity>
-      ))}
-      {friends.length > 0 ? (
-        <Text style={styles.empty}>Appuie sur un ami pour voir ses parcours, appui long pour le retirer.</Text>
-      ) : null}
+          </TouchableOpacity>
+        ))}
+        {friends.length > 0 ? (
+          <Text style={styles.empty}>Appuie sur un ami pour voir ses parcours, appui long pour le retirer.</Text>
+        ) : null}
+      </ScrollView>
 
       <FriendProfileModal friend={openFriend} onClose={() => setOpenFriend(null)} />
-    </ScrollView>
+    </View>
   );
 }
 
