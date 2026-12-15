@@ -7,20 +7,37 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuthStore } from './src/stores/authStore';
+import { useFriendStore } from './src/stores/friendStore';
 import RunScreen from './src/screens/RunScreen';
 import HistoryScreen from './src/screens/HistoryScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 import ProfileScreen from './src/screens/ProfileScreen';
+import FriendsScreen from './src/screens/FriendsScreen';
 import AuthScreen from './src/screens/AuthScreen';
 import CourseDraftModal from './src/components/CourseDraftModal';
 
 const Tab = createBottomTabNavigator();
+
+const TAB_ICONS = {
+  Run: 'play',
+  Historique: 'time',
+  Amis: 'people',
+  Profil: 'person',
+  Settings: 'settings',
+};
 
 export default function App() {
   const user = useAuthStore((s) => s.user);
   const initialize = useAuthStore((s) => s.initialize);
   const loadMe = useAuthStore((s) => s.loadMe);
   const [ready, setReady] = useState(false);
+  const incomingCount = useFriendStore((s) => s.incoming.length);
+
+  // Friend requests feed the tab badge; another account must not see them.
+  useEffect(() => {
+    if (user?.id) useFriendStore.getState().loadFriends();
+    else useFriendStore.getState().reset();
+  }, [user?.id]);
 
   // Restore any persisted session, then recover the profile from the JWT so
   // returning users stay signed in. `ready` tracks whether that check has finished.
@@ -61,20 +78,18 @@ export default function App() {
             tabBarActiveTintColor: '#111',
             tabBarInactiveTintColor: '#777',
             tabBarIcon: ({ color, size }) => {
-              const icon =
-                route.name === 'Run'
-                  ? 'play'
-                  : route.name === 'Historique'
-                    ? 'time'
-                    : route.name === 'Profil'
-                      ? 'person'
-                      : 'settings';
+              const icon = TAB_ICONS[route.name] || 'settings';
               return <Ionicons name={icon} size={size} color={color} />;
             },
           })}
         >
           <Tab.Screen name="Run" component={RunScreen} />
           <Tab.Screen name="Historique" component={HistoryScreen} />
+          <Tab.Screen
+            name="Amis"
+            component={FriendsScreen}
+            options={{ tabBarBadge: incomingCount > 0 ? incomingCount : undefined }}
+          />
           <Tab.Screen name="Profil" component={ProfileScreen} />
           <Tab.Screen name="Settings" component={SettingsScreen} />
         </Tab.Navigator>

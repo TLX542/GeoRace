@@ -676,6 +676,106 @@ test('perdu e2e: > 30 m for 4 s then back on the path -> not lost', async () => 
   assert(!s.raceResults.lost);
 });
 
+// ---- friends (in-memory backend: relations of user-A with other players) ----
+const players = { 'u-bob': 'bob', 'u-carl': 'carl', 'u-dan': 'dan' };
+const codes = { 'u-bob': 'BOB23456', 'u-carl': 'CARL7890', 'u-dan': 'DANXYZ23' };
+const rel = {}; // playerId -> 'outgoing' | 'incoming' | 'friend'
+const apiErr = (status, message) => Object.assign(new Error(message), { status });
+const asFriend = (id) => ({ id, username: players[id], since: '2026-12-15T10:00:00Z' });
+Object.assign(api, {
+  getFriends: async () => {
+    if (!server.up) throw netErr();
+    const pick = (r) => Object.keys(rel).filter((id) => rel[id] === r).map(asFriend);
+    return { friends: pick('friend'), incoming: pick('incoming'), outgoing: pick('outgoing') };
+  },
+  searchUsers: async (q) => {
+    if (!server.up) throw netErr();
+    const code = q.toUpperCase().replace(/[\s#-]/g, '');
+    return { users: Object.keys(players).filter((id) => players[id].startsWith(q.toLowerCase()) || codes[id] === code)
+      .map((id) => ({ id, username: players[id], relation: rel[id] || 'none' })) };
+  },
+  sendFriendRequest: async (username) => {
+    const id = Object.keys(players).find((k) => players[k] === username.toLowerCase());
+    if (!id) throw apiErr(404, 'User not found');
+    if (rel[id] === 'friend') throw apiErr(409, 'Already friends');
+    rel[id] = rel[id] === 'incoming' ? 'friend' : 'outgoing';
+    return { relation: rel[id], user: asFriend(id) };
+  },
+  acceptFriendRequest: async (id) => {
+    if (rel[id] !== 'incoming') throw apiErr(404, 'Friend request not found');
+    rel[id] = 'friend';
+    return { relation: 'friend', user: asFriend(id) };
+  },
+  removeFriend: async (id) => {
+    if (!rel[id]) throw apiErr(404, 'Friend not found');
+    delete rel[id];
+  },
+});
+const { useFriendStore } = require(path.join(SRC, 'stores/friendStore.js'));
+const friends = useFriendStore;
+
+test('amis: search needs 2 characters, shows the relation', async () => {
+  server.up = true;
+  await friends.getState().search('b');
+  assert.equal(friends.getState().results.length, 0);
+  await friends.getState().search(' Bo ');
+  assert.deepEqual(friends.getState().results.map((u) => [u.username, u.relation]), [['bob', 'none']]);
+});
+
+test('amis: search by friend code (as shown: K7PQ-2MXA), formatted for display', async () => {
+  await friends.getState().search('carl-7890');
+  assert.deepEqual(friends.getState().results.map((u) => u.username), ['carl']);
+  const { formatFriendCode } = require(path.join(SRC, 'utils/friendCode.js'));
+  assert.equal(formatFriendCode('CARL7890'), 'CARL-7890');
+  assert.equal(formatFriendCode(undefined), '');
+  await friends.getState().search('bo');
+});
+
+test('amis: request from the search -> outgoing, result updated', async () => {
+  const relation = await friends.getState().sendRequest('bob');
+  assert.equal(relation, 'outgoing');
+  assert.equal(friends.getState().results[0].relation, 'outgoing');
+  assert.deepEqual(friends.getState().outgoing.map((f) => f.id), ['u-bob']);
+});
+
+test('amis: accept a received request -> friend', async () => {
+  rel['u-carl'] = 'incoming';
+  await friends.getState().loadFriends();
+  assert.equal(friends.getState().incoming.length, 1);
+  await friends.getState().accept('u-carl');
+  assert.equal(friends.getState().incoming.length, 0);
+  assert.deepEqual(friends.getState().friends.map((f) => f.username), ['carl']);
+});
+
+test('amis: asking someone who already asked us -> friends right away', async () => {
+  rel['u-dan'] = 'incoming';
+  assert.equal(await friends.getState().sendRequest('dan'), 'friend');
+  assert.equal(friends.getState().friends.length, 2);
+});
+
+test('amis: remove = cancel / decline / unfriend, lists updated', async () => {
+  await friends.getState().remove('u-bob'); // cancel sent request
+  await friends.getState().remove('u-dan'); // unfriend
+  assert.equal(friends.getState().outgoing.length, 0);
+  assert.deepEqual(friends.getState().friends.map((f) => f.id), ['u-carl']);
+});
+
+test('amis: server errors are thrown to the screen', async () => {
+  await assert.rejects(friends.getState().sendRequest('nobody'), { status: 404, message: 'User not found' });
+  await assert.rejects(friends.getState().sendRequest('carl'), { status: 409, message: 'Already friends' });
+});
+
+test('amis: offline keeps the lists, logout resets them', async () => {
+  server.up = false;
+  await friends.getState().loadFriends();
+  assert.equal(friends.getState().friends.length, 1);
+  assert.equal(friends.getState().loading, false);
+  server.up = true;
+  friends.getState().reset();
+  assert.equal(friends.getState().friends.length, 0);
+  assert.equal(friends.getState().results.length, 0);
+});
+
 (async () => {
   let failed = 0;
   for (const [name, fn] of tests) {

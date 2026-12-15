@@ -15,6 +15,7 @@ function publicUser(user) {
     id: user.id,
     email: user.email,
     username: user.username,
+    friendCode: user.friend_code,
     createdAt: user.created_at,
   };
 }
@@ -22,6 +23,13 @@ function publicUser(user) {
 const RUN_COLUMNS = 'id, client_id, course_id, started_at, duration_ms, distance_m, points, race_results, created_at';
 const COURSE_COLUMNS = 'id, name, points, checkpoints, distance_m, duration_ms, created_at';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const FRIEND_CODE_RE = /^[A-HJ-NP-Z2-9]{8}$/;
+
+// "k7pq-2mxa", "#K7PQ 2MXA" -> "K7PQ2MXA"; null when it is not a friend code.
+function normalizeFriendCode(value) {
+  const code = typeof value === 'string' ? value.toUpperCase().replace(/[\s#-]/g, '') : '';
+  return FRIEND_CODE_RE.test(code) ? code : null;
+}
 
 function publicRun(run) {
   return {
@@ -46,6 +54,16 @@ function publicCourse(course) {
     distanceM: course.distance_m,
     durationMs: course.duration_ms,
     createdAt: course.created_at,
+  };
+}
+
+// Another player as seen by the logged-in user (never exposes the email).
+// since = when the friendship was accepted, or when the request was sent.
+function publicFriend(row) {
+  return {
+    id: row.id,
+    username: row.username,
+    since: row.accepted_at || row.created_at,
   };
 }
 
@@ -138,13 +156,25 @@ app.post('/auth/register', async (req, res, next) => {
     }
 
     const passwordHash = await bcrypt.hash(input.password, 12);
-    const result = await query(
-      'INSERT INTO users (email, password_hash, username) VALUES ($1, $2, $3) RETURNING id, email, username, created_at',
-      [input.email, passwordHash, input.username]
-    );
-    const user = result.rows[0];
+    let user;
+    // The friend code is random: retry in the (very unlikely) case it is taken.
+    for (let attempt = 1; !user; attempt++) {
+      try {
+        const result = await query(
+          `INSERT INTO users (email, password_hash, username) VALUES ($1, $2, $3)
+           RETURNING id, email, username, friend_code, created_at`,
+          [input.email, passwordHash, input.username]
+        );
+        user = result.rows[0];
+      } catch (error) {
+        if (error.constraint !== 'users_friend_code_idx' || attempt >= 3) throw error;
+      }
+    }
     return res.status(201).json({ user: publicUser(user), token: createToken(user.id) });
   } catch (error) {
+    if (error.code === '23505' && error.constraint === 'users_username_lower_idx') {
+      return res.status(409).json({ error: 'Username is already taken' });
+    }
     if (error.code === '23505') return res.status(409).json({ error: 'Email is already registered' });
     return next(error);
   }
@@ -169,7 +199,7 @@ app.post('/auth/login', async (req, res, next) => {
 app.get('/me', requireAuth, async (req, res, next) => {
   try {
     const result = await query(
-      'SELECT id, email, username, created_at FROM users WHERE id = $1',
+      'SELECT id, email, username, friend_code, created_at FROM users WHERE id = $1',
       [req.userId]
     );
     if (!result.rows[0]) return res.status(404).json({ error: 'User not found' });
@@ -313,6 +343,149 @@ app.delete('/courses/:id', requireAuth, async (req, res, next) => {
       req.userId,
     ]);
     if (!result.rows[0]) return res.status(404).json({ error: 'Course not found' });
+    return res.status(204).send();
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// Finds players by username prefix (case-insensitive) or exact friend code,
+// with how they relate to the logged-in user: none | friend | incoming | outgoing.
+app.get('/users/search', requireAuth, async (req, res, next) => {
+  try {
+    const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
+    if (q.length < 2 || q.length > 50) {
+      return res.status(400).json({ error: 'q must contain between 2 and 50 characters' });
+    }
+    const pattern = `${q.replace(/[\\%_]/g, '\\$&')}%`;
+    const result = await query(
+      `SELECT u.id, u.username,
+              CASE WHEN f.status = 'accepted' THEN 'friend'
+                   WHEN f.requester_id = $1 THEN 'outgoing'
+                   WHEN f.addressee_id = $1 THEN 'incoming'
+                   ELSE 'none' END AS relation
+       FROM users u
+       LEFT JOIN friendships f
+         ON (f.requester_id = $1 AND f.addressee_id = u.id)
+         OR (f.addressee_id = $1 AND f.requester_id = u.id)
+       WHERE u.id <> $1 AND (lower(u.username) LIKE $2 ESCAPE '\\' OR u.friend_code = $3)
+       ORDER BY u.friend_code = $3 DESC, lower(u.username)
+       LIMIT 20`,
+      [req.userId, pattern, normalizeFriendCode(q)]
+    );
+    return res.json({ users: result.rows.map((u) => ({ id: u.id, username: u.username, relation: u.relation })) });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// Friends of the logged-in user, plus the requests they received and sent.
+app.get('/friends', requireAuth, async (req, res, next) => {
+  try {
+    const result = await query(
+      `SELECT u.id, u.username, f.status, f.requester_id, f.created_at, f.accepted_at
+       FROM friendships f
+       JOIN users u ON u.id = CASE WHEN f.requester_id = $1 THEN f.addressee_id ELSE f.requester_id END
+       WHERE f.requester_id = $1 OR f.addressee_id = $1
+       ORDER BY lower(u.username)`,
+      [req.userId]
+    );
+    const friends = [];
+    const incoming = [];
+    const outgoing = [];
+    for (const row of result.rows) {
+      if (row.status === 'accepted') friends.push(publicFriend(row));
+      else if (row.requester_id === req.userId) outgoing.push(publicFriend(row));
+      else incoming.push(publicFriend(row));
+    }
+    return res.json({ friends, incoming, outgoing });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// Accepts the pending request sent by requesterId to the logged-in user.
+async function acceptRequest(userId, requesterId) {
+  const result = await query(
+    `UPDATE friendships SET status = 'accepted', accepted_at = NOW()
+     WHERE requester_id = $1 AND addressee_id = $2 AND status = 'pending'
+     RETURNING accepted_at, created_at`,
+    [requesterId, userId]
+  );
+  return result.rows[0] || null;
+}
+
+// Sends a friend request by username or friend code. If that player already
+// asked the logged-in user, the two become friends right away.
+app.post('/friends/requests', requireAuth, async (req, res, next) => {
+  try {
+    let target;
+    if (req.body?.friendCode !== undefined) {
+      const code = normalizeFriendCode(req.body.friendCode);
+      if (!code) return res.status(400).json({ error: 'friendCode must be 8 letters or digits' });
+      target = (await query('SELECT id, username FROM users WHERE friend_code = $1', [code])).rows[0];
+    } else {
+      const username = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+      if (!username || username.length > 50) {
+        return res.status(400).json({ error: 'username or friendCode is required' });
+      }
+      target = (await query('SELECT id, username FROM users WHERE lower(username) = lower($1)', [username])).rows[0];
+    }
+    if (!target) return res.status(404).json({ error: 'User not found' });
+    if (target.id === req.userId) return res.status(400).json({ error: 'You cannot add yourself' });
+
+    let accepted = await acceptRequest(req.userId, target.id);
+    if (accepted) return res.json({ relation: 'friend', user: publicFriend({ ...target, ...accepted }) });
+
+    const inserted = await query(
+      `INSERT INTO friendships (requester_id, addressee_id) VALUES ($1, $2)
+       ON CONFLICT DO NOTHING
+       RETURNING created_at, accepted_at`,
+      [req.userId, target.id]
+    );
+    if (inserted.rows[0]) {
+      return res.status(201).json({ relation: 'outgoing', user: publicFriend({ ...target, ...inserted.rows[0] }) });
+    }
+
+    // Both players asked at the same time: the other request won the insert.
+    accepted = await acceptRequest(req.userId, target.id);
+    if (accepted) return res.json({ relation: 'friend', user: publicFriend({ ...target, ...accepted }) });
+
+    const existing = await query(
+      `SELECT status FROM friendships
+       WHERE (requester_id = $1 AND addressee_id = $2) OR (requester_id = $2 AND addressee_id = $1)`,
+      [req.userId, target.id]
+    );
+    const error = existing.rows[0]?.status === 'accepted' ? 'Already friends' : 'Friend request already sent';
+    return res.status(409).json({ error });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.post('/friends/requests/:userId/accept', requireAuth, async (req, res, next) => {
+  try {
+    if (!UUID_RE.test(req.params.userId)) return res.status(404).json({ error: 'Friend request not found' });
+    const accepted = await acceptRequest(req.userId, req.params.userId);
+    if (!accepted) return res.status(404).json({ error: 'Friend request not found' });
+    const user = (await query('SELECT id, username FROM users WHERE id = $1', [req.params.userId])).rows[0];
+    return res.json({ relation: 'friend', user: publicFriend({ ...user, ...accepted }) });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// Removes a friend, declines a received request or cancels a sent one.
+app.delete('/friends/:userId', requireAuth, async (req, res, next) => {
+  try {
+    if (!UUID_RE.test(req.params.userId)) return res.status(404).json({ error: 'Friend not found' });
+    const result = await query(
+      `DELETE FROM friendships
+       WHERE (requester_id = $1 AND addressee_id = $2) OR (requester_id = $2 AND addressee_id = $1)
+       RETURNING status`,
+      [req.userId, req.params.userId]
+    );
+    if (!result.rows[0]) return res.status(404).json({ error: 'Friend not found' });
     return res.status(204).send();
   } catch (error) {
     return next(error);
