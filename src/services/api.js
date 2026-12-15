@@ -82,6 +82,7 @@ export const api = {
   deleteCourse: (id) => request(`/courses/${id}`, { method: 'DELETE' }),
   searchUsers: (q) => request(`/users/search?q=${encodeURIComponent(q)}`),
   getFriends: () => request('/friends'),
+  getFriend: (userId) => request(`/friends/${userId}`),
   sendFriendRequest: (username) =>
     request('/friends/requests', { method: 'POST', body: JSON.stringify({ username }) }),
   acceptFriendRequest: (userId) =>

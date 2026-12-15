@@ -40,7 +40,7 @@ let apiToken = null;
 const serverCourses = [];
 api.postCourse = async (body) => {
   if (!server.up) throw netErr();
-  const course = { ...body, id: `course-${serverCourses.length + 1}`, createdAt: new Date().toISOString() };
+  const course = { ...body, id: `course-${serverCourses.length + 1}`, creatorId: user.id, creatorName: 'a', createdAt: new Date().toISOString() };
   serverCourses.unshift(course);
   return { course };
 };
@@ -608,13 +608,21 @@ test('hors parcours: >20 m = off route, stretches and total, validity rules', as
  * the runner's offset north of the course (m) at x m along it; 5 m every 2 s.
  * Returns the store state at the end (race finished or lost).
  */
-async function raceStraightCourse(name, path, { onStep } = {}) {
+async function raceStraightCourse(name, path, { onStep, friend } = {}) {
   const mockGps = require(path_.join(SRC, 'services/mockLocation.js'));
   const realNow = Date.now;
   let clock;
   try {
     const draft = await courseLib.buildCourseDraft({ points: track([[600, 0]]) }, [], { snap: false });
-    const course = await useCourseStore.getState().createCourse(name, draft);
+    let course;
+    if (friend) {
+      // A friend's course, opened from their page: their ghost is raced
+      const { points, checkpoints, distanceM, durationMs } = draft;
+      course = { id: `friend-${name}`, name, points, checkpoints, distanceM, durationMs, creatorId: friend.id, creatorName: friend.username };
+      useCourseStore.getState().addFriendCourses([course]);
+    } else {
+      course = await useCourseStore.getState().createCourse(name, draft);
+    }
     store.setState({ ghostMode: `course:${course.id}`, isRunning: false, starting: false, raceFinished: false, raceResults: null });
     mockGps.enableMockLocation(ORIGIN);
     assert.equal((await store.getState().startRun()).ok, true);
@@ -674,6 +682,23 @@ test('perdu e2e: > 30 m for 4 s then back on the path -> not lost', async () => 
   const s = await raceStraightCourse('Ligne 3', (x) => (x > 200 && x <= 210 ? 40 : 0));
   assert.equal(s.raceFinished, true);
   assert(!s.raceResults.lost);
+});
+
+test('affronter un ami: race his course -> his name in the results, run linked to the course', async () => {
+  const s = await raceStraightCourse('Ligne ami', () => 0, { friend: { id: 'u-bob', username: 'bob' } });
+  assert.equal(s.raceFinished, true);
+  assert.deepEqual(s.raceResults.opponent, { userId: 'u-bob', username: 'bob', courseName: 'Ligne ami', self: false });
+  assert.equal(s.opponent, null);
+  assert.equal(s.lastRun.courseId, 'friend-Ligne ami');
+  assert.equal(useCourseStore.getState().getCourse('friend-Ligne ami').creatorName, 'bob');
+});
+
+test('affronter: own course -> own ghost (self); a friend course is not added twice', async () => {
+  const s = await raceStraightCourse('Ligne perso', () => 0);
+  assert.equal(s.raceResults.opponent.self, true);
+  assert.equal(s.raceResults.opponent.courseName, 'Ligne perso');
+  useCourseStore.getState().addFriendCourses([{ id: 'friend-Ligne ami', name: 'renamed' }]);
+  assert.equal(useCourseStore.getState().friendCourses.filter((c) => c.id === 'friend-Ligne ami').length, 1);
 });
 
 // ---- friends (in-memory backend: relations of user-A with other players) ----

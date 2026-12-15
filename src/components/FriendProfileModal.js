@@ -1,0 +1,238 @@
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
+import { api } from '../services/api';
+import { useCourseStore } from '../stores/courseStore';
+import { useRunStore } from '../stores/runStore';
+import { formatDuration } from '../utils/time';
+
+/**
+ * A friend's page, opened from the Amis tab: stats, the courses they created
+ * (race them = race their ghost) and their latest runs.
+ *
+ * Props: friend ({id, username, since}) or null when closed, onClose.
+ */
+export default function FriendProfileModal({ friend, onClose }) {
+  const navigation = useNavigation();
+  const [profile, setProfile] = useState(null);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    if (!friend) return undefined;
+    let cancelled = false;
+    setProfile(null);
+    setError(null);
+    api
+      .getFriend(friend.id)
+      .then((data) => !cancelled && setProfile(data))
+      .catch((e) => !cancelled && setError(e.status ? e.message : 'Serveur injoignable, réessaie plus tard.'));
+    return () => {
+      cancelled = true;
+    };
+  }, [friend]);
+
+  const raceCourse = (course) => {
+    const { isRunning, starting, setGhostMode, setRefreshPreview } = useRunStore.getState();
+    if (isRunning || starting) {
+      Alert.alert('Course en cours', 'Termine ta course avant d’en lancer une autre.');
+      return;
+    }
+    useCourseStore.getState().addFriendCourses(profile.courses);
+    setGhostMode(`course:${course.id}`);
+    setRefreshPreview(true);
+    onClose();
+    navigation.navigate('Run');
+  };
+
+  return (
+    <Modal visible={!!friend} animationType="slide" onRequestClose={onClose}>
+      <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+        <View style={styles.header}>
+          <View style={styles.avatar}>
+            <Text style={styles.avatarText}>{friend?.username.charAt(0).toUpperCase()}</Text>
+          </View>
+          <Text style={styles.name}>{friend?.username}</Text>
+          {friend ? (
+            <Text style={styles.subtitle}>Amis depuis le {new Date(friend.since).toLocaleDateString()}</Text>
+          ) : null}
+        </View>
+
+        {error ? <Text style={styles.error}>{error}</Text> : null}
+        {!profile && !error ? <ActivityIndicator style={styles.spinner} color="#111" /> : null}
+
+        {profile ? (
+          <>
+            <View style={styles.statRow}>
+              <View style={styles.stat}>
+                <Text style={styles.statValue}>{profile.stats.runs}</Text>
+                <Text style={styles.statLabel}>Courses</Text>
+              </View>
+              <View style={styles.stat}>
+                <Text style={styles.statValue}>{(profile.stats.distanceM / 1000).toFixed(2)} km</Text>
+                <Text style={styles.statLabel}>Distance totale</Text>
+              </View>
+            </View>
+
+            <Text style={styles.section}>Ses parcours</Text>
+            {profile.courses.length === 0 ? <Text style={styles.empty}>Aucun parcours créé.</Text> : null}
+            {profile.courses.map((course) => (
+              <View key={course.id} style={styles.row}>
+                <View style={styles.rowText}>
+                  <Text style={styles.rowTitle}>{course.name}</Text>
+                  <Text style={styles.rowSubtitle}>
+                    {(course.distanceM / 1000).toFixed(2)} km · son temps {formatDuration(course.durationMs)}
+                  </Text>
+                </View>
+                <TouchableOpacity style={styles.button} onPress={() => raceCourse(course)}>
+                  <Text style={styles.buttonText}>Affronter</Text>
+                </TouchableOpacity>
+              </View>
+            ))}
+
+            <Text style={styles.section}>Ses dernières courses</Text>
+            {profile.runs.length === 0 ? <Text style={styles.empty}>Aucune course.</Text> : null}
+            {profile.runs.map((run) => (
+              <View key={run.id} style={styles.row}>
+                <View style={styles.rowText}>
+                  <Text style={styles.rowTitle}>{run.courseName || 'Course libre'}</Text>
+                  <Text style={styles.rowSubtitle}>
+                    {new Date(run.startedAt).toLocaleDateString()} · {formatDuration(run.durationMs)} ·{' '}
+                    {(run.distanceM / 1000).toFixed(2)} km
+                  </Text>
+                </View>
+              </View>
+            ))}
+          </>
+        ) : null}
+
+        <TouchableOpacity style={styles.close} onPress={onClose}>
+          <Text style={styles.closeText}>Fermer</Text>
+        </TouchableOpacity>
+      </ScrollView>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#fff',
+  },
+  content: {
+    paddingHorizontal: 20,
+    paddingTop: 48,
+    paddingBottom: 32,
+    gap: 10,
+  },
+  header: {
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  avatar: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: '#1DB954',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: {
+    color: '#fff',
+    fontWeight: '800',
+    fontSize: 32,
+  },
+  name: {
+    fontSize: 24,
+    fontWeight: '800',
+    color: '#111',
+    marginTop: 10,
+  },
+  subtitle: {
+    fontSize: 13,
+    color: '#666',
+    marginTop: 4,
+  },
+  spinner: {
+    marginVertical: 16,
+  },
+  error: {
+    color: '#E74C3C',
+    textAlign: 'center',
+  },
+  statRow: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  stat: {
+    flex: 1,
+    backgroundColor: '#F6F6F6',
+    borderRadius: 10,
+    padding: 12,
+    alignItems: 'center',
+  },
+  statValue: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: '#1DB954',
+  },
+  statLabel: {
+    fontSize: 12,
+    color: '#666',
+    marginTop: 4,
+  },
+  section: {
+    marginTop: 16,
+    fontWeight: '600',
+    color: '#333',
+  },
+  empty: {
+    color: '#999',
+    fontSize: 14,
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#F6F6F6',
+    borderRadius: 12,
+    padding: 12,
+  },
+  rowText: {
+    flex: 1,
+  },
+  rowTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#111',
+  },
+  rowSubtitle: {
+    fontSize: 12,
+    color: '#666',
+    marginTop: 2,
+  },
+  button: {
+    backgroundColor: '#1DB954',
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  buttonText: {
+    color: '#fff',
+    fontWeight: '700',
+    fontSize: 13,
+  },
+  close: {
+    marginTop: 24,
+    height: 48,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#DDD',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  closeText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#333',
+  },
+});

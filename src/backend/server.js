@@ -21,7 +21,14 @@ function publicUser(user) {
 }
 
 const RUN_COLUMNS = 'id, client_id, course_id, started_at, duration_ms, distance_m, points, race_results, created_at';
-const COURSE_COLUMNS = 'id, name, points, checkpoints, distance_m, duration_ms, created_at';
+const COURSE_COLUMNS = `id, user_id, (SELECT username FROM users WHERE users.id = courses.user_id) AS creator_name,
+  name, points, checkpoints, distance_m, duration_ms, created_at`;
+
+// SQL condition: players $a and $b are friends (accepted request).
+const areFriends = (a, b) => `EXISTS (
+  SELECT 1 FROM friendships
+  WHERE status = 'accepted'
+    AND ((requester_id = ${a} AND addressee_id = ${b}) OR (requester_id = ${b} AND addressee_id = ${a})))`;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FRIEND_CODE_RE = /^[A-HJ-NP-Z2-9]{8}$/;
 
@@ -48,6 +55,8 @@ function publicRun(run) {
 function publicCourse(course) {
   return {
     id: course.id,
+    creatorId: course.user_id,
+    creatorName: course.creator_name,
     name: course.name,
     points: course.points,
     checkpoints: course.checkpoints,
@@ -218,9 +227,10 @@ app.post('/runs', requireAuth, async (req, res, next) => {
 
     // Same clientId uploaded twice (offline queue retry) -> return the existing run.
     const result = await query(
-      // course_id is kept only if the course belongs to the user (null otherwise)
+      // course_id is kept only if the course belongs to the user or a friend (null otherwise)
       `INSERT INTO runs (user_id, client_id, started_at, duration_ms, distance_m, points, race_results, course_id)
-       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, (SELECT id FROM courses WHERE id = $8 AND user_id = $1))
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb,
+         (SELECT id FROM courses WHERE id = $8 AND (user_id = $1 OR ${areFriends('user_id', '$1')})))
        ON CONFLICT (user_id, client_id) DO NOTHING
        RETURNING ${RUN_COLUMNS}`,
       [
@@ -308,7 +318,7 @@ app.post('/courses', requireAuth, async (req, res, next) => {
   }
 });
 
-// Courses are private for now: a user only sees their own.
+// "Mes parcours": the user's own courses (friends' ones come from GET /friends/:userId).
 app.get('/courses', requireAuth, async (req, res, next) => {
   try {
     const result = await query(
@@ -324,10 +334,12 @@ app.get('/courses', requireAuth, async (req, res, next) => {
 app.get('/courses/:id', requireAuth, async (req, res, next) => {
   try {
     if (!UUID_RE.test(req.params.id)) return res.status(404).json({ error: 'Course not found' });
-    const result = await query(`SELECT ${COURSE_COLUMNS} FROM courses WHERE id = $1 AND user_id = $2`, [
-      req.params.id,
-      req.userId,
-    ]);
+    // Visible to its creator and the creator's friends
+    const result = await query(
+      `SELECT ${COURSE_COLUMNS} FROM courses
+       WHERE id = $1 AND (user_id = $2 OR ${areFriends('user_id', '$2')})`,
+      [req.params.id, req.userId]
+    );
     if (!result.rows[0]) return res.status(404).json({ error: 'Course not found' });
     return res.json({ course: publicCourse(result.rows[0]) });
   } catch (error) {
@@ -470,6 +482,52 @@ app.post('/friends/requests/:userId/accept', requireAuth, async (req, res, next)
     if (!accepted) return res.status(404).json({ error: 'Friend request not found' });
     const user = (await query('SELECT id, username FROM users WHERE id = $1', [req.params.userId])).rows[0];
     return res.json({ relation: 'friend', user: publicFriend({ ...user, ...accepted }) });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// A friend's page: their courses (which the user can race) and latest runs.
+app.get('/friends/:userId', requireAuth, async (req, res, next) => {
+  try {
+    if (!UUID_RE.test(req.params.userId)) return res.status(404).json({ error: 'Friend not found' });
+    const friend = (
+      await query(
+        `SELECT u.id, u.username, f.created_at, f.accepted_at
+         FROM users u
+         JOIN friendships f ON f.status = 'accepted'
+           AND ((f.requester_id = $1 AND f.addressee_id = u.id) OR (f.addressee_id = $1 AND f.requester_id = u.id))
+         WHERE u.id = $2`,
+        [req.userId, req.params.userId]
+      )
+    ).rows[0];
+    if (!friend) return res.status(404).json({ error: 'Friend not found' });
+
+    const [courses, runs, stats] = await Promise.all([
+      query(`SELECT ${COURSE_COLUMNS} FROM courses WHERE user_id = $1 ORDER BY created_at DESC`, [friend.id]),
+      query(
+        `SELECT r.id, r.course_id, c.name AS course_name, r.started_at, r.duration_ms, r.distance_m
+         FROM runs r LEFT JOIN courses c ON c.id = r.course_id
+         WHERE r.user_id = $1 ORDER BY r.started_at DESC LIMIT 20`,
+        [friend.id]
+      ),
+      query('SELECT count(*)::int AS runs, COALESCE(sum(distance_m), 0) AS distance_m FROM runs WHERE user_id = $1', [
+        friend.id,
+      ]),
+    ]);
+    return res.json({
+      friend: publicFriend(friend),
+      stats: { runs: stats.rows[0].runs, distanceM: Number(stats.rows[0].distance_m) },
+      courses: courses.rows.map(publicCourse),
+      runs: runs.rows.map((r) => ({
+        id: r.id,
+        courseId: r.course_id,
+        courseName: r.course_name,
+        startedAt: r.started_at,
+        durationMs: r.duration_ms,
+        distanceM: r.distance_m,
+      })),
+    });
   } catch (error) {
     return next(error);
   }

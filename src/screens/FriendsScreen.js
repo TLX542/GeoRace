@@ -13,6 +13,7 @@ import {
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuthStore } from '../stores/authStore';
 import { useFriendStore } from '../stores/friendStore';
+import FriendProfileModal from '../components/FriendProfileModal';
 import { formatFriendCode } from '../utils/friendCode';
 
 const ERRORS = {
@@ -41,6 +42,7 @@ export default function FriendsScreen() {
   const accept = useFriendStore((s) => s.accept);
   const remove = useFriendStore((s) => s.remove);
   const [query, setQuery] = useState('');
+  const [openFriend, setOpenFriend] = useState(null);
 
   useFocusEffect(
     useCallback(() => {
@@ -140,11 +142,19 @@ export default function FriendsScreen() {
         <Text style={styles.empty}>Pas encore d'amis. Cherche un joueur par son pseudo ou son code ami pour l'ajouter.</Text>
       ) : null}
       {friends.map((friend) => (
-        <TouchableOpacity key={friend.id} onLongPress={() => handleRemoveFriend(friend)}>
+        <TouchableOpacity
+          key={friend.id}
+          onPress={() => setOpenFriend(friend)}
+          onLongPress={() => handleRemoveFriend(friend)}
+        >
           <Row name={friend.username} subtitle={`Amis depuis le ${new Date(friend.since).toLocaleDateString()}`} />
         </TouchableOpacity>
       ))}
-      {friends.length > 0 ? <Text style={styles.empty}>Appui long sur un ami pour le retirer.</Text> : null}
+      {friends.length > 0 ? (
+        <Text style={styles.empty}>Appuie sur un ami pour voir ses parcours, appui long pour le retirer.</Text>
+      ) : null}
+
+      <FriendProfileModal friend={openFriend} onClose={() => setOpenFriend(null)} />
     </ScrollView>
   );
 }

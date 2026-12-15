@@ -228,6 +228,7 @@ export const useRunStore = create((set, get) => {
       recordingCourse: state.recordingCourse,
       courseCheckpoints: state.courseCheckpoints,
       activeCourseId: state.activeCourseId,
+      opponent: state.opponent,
       offRoute: state.offRoute,
       savedAt: Date.now(),
     }).catch((err) => console.warn('[GeoRace] snapshot du run impossible:', err.message));
@@ -342,6 +343,7 @@ export const useRunStore = create((set, get) => {
       avgPace: paceFrom(totalDistanceM, totalTimeMs),
       checkpoints: checkpointStats,
       offRoute: offRouteSummary(state.offRoute, state.ghostRun?.distanceM ?? totalDistanceM),
+      ...(state.opponent ? { opponent: state.opponent } : {}),
     };
 
     const run = {
@@ -373,6 +375,7 @@ export const useRunStore = create((set, get) => {
       skipNextDistance: false,
       offRoute: INITIAL_OFF_ROUTE,
       activeCourseId: null,
+      opponent: null,
     });
   }
 
@@ -565,6 +568,8 @@ export const useRunStore = create((set, get) => {
     courseDraftSource: null,
     // Course being raced (ghostMode 'course:<id>'), saved on the run
     activeCourseId: null,
+    // Whose ghost is raced: the course creator {userId, username, courseName, self}
+    opponent: null,
     // Race rule "stay within 20 m of the path" (see services/offRoute)
     offRoute: INITIAL_OFF_ROUTE,
 
@@ -632,6 +637,7 @@ export const useRunStore = create((set, get) => {
         recordingCourse: !!snapshot.recordingCourse,
         courseCheckpoints: snapshot.courseCheckpoints || [],
         activeCourseId: snapshot.activeCourseId || null,
+        opponent: snapshot.opponent || null,
         offRoute: snapshot.offRoute || INITIAL_OFF_ROUTE,
         lastLocation: lastPoint ? { lat: lastPoint.lat, lng: lastPoint.lng, accuracy: null, speed: null } : null,
         lastUpdateMs: null,
@@ -688,6 +694,7 @@ export const useRunStore = create((set, get) => {
 
       let ghostRun = null;
       let activeCourseId = null;
+      let opponent = null;
       const mode = get().ghostMode;
       if (recordCourse) {
         // Free recording: no ghost, no checkpoints
@@ -696,6 +703,12 @@ export const useRunStore = create((set, get) => {
         if (!course) return { ok: false, error: 'course_missing' };
         ghostRun = buildGhostFromRun(course);
         activeCourseId = course.id;
+        opponent = {
+          userId: course.creatorId,
+          username: course.creatorName,
+          courseName: course.name,
+          self: !!course.creatorId && course.creatorId === currentUserId(),
+        };
       } else if (mode === 'last' && get().lastRun) {
         ghostRun = buildGhostFromRun(get().lastRun);
       } else if (mode === 'dummy') {
@@ -741,6 +754,7 @@ export const useRunStore = create((set, get) => {
         recordingCourse: recordCourse,
         courseCheckpoints: [],
         activeCourseId,
+        opponent,
         offRoute: INITIAL_OFF_ROUTE,
         startTime: null,
         elapsedMs: 0,
@@ -902,6 +916,7 @@ export const useRunStore = create((set, get) => {
           recordingCourse: false,
           courseCheckpoints: [],
           activeCourseId: null,
+          opponent: null,
         });
         return null;
       }
@@ -936,6 +951,7 @@ export const useRunStore = create((set, get) => {
         recordingCourse: false,
         courseCheckpoints: [],
         activeCourseId: null,
+        opponent: null,
         // A course recording opens the "create course" screen
         courseDraftSource: state.recordingCourse
           ? { run, manualCheckpoints: state.courseCheckpoints }
