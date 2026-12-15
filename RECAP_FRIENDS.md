@@ -12,7 +12,11 @@ Branche temporaire pour le système d'amis. Partie de `backend` (`3d0088e`), à 
 npm run test:stores
 ```
 
-42 scénarios, dont 8 pour les amis : recherche (2 caractères minimum, par pseudo ou par code ami), demande envoyée, acceptation, demandes croisées qui deviennent une amitié directe, retrait, erreurs serveur remontées à l'écran, hors-ligne et déconnexion.
+44 scénarios, dont 10 pour les amis :
+- recherche (2 caractères minimum, par pseudo ou par code ami) ;
+- demande envoyée, acceptation, demandes croisées qui deviennent une amitié directe, retrait ;
+- erreurs serveur remontées à l'écran, hors-ligne et déconnexion ;
+- courir le parcours d'un ami (son nom dans les résultats, run lié à son parcours) et son propre parcours (« ton propre fantôme »).
 
 ### Sur l'appli Expo
 
@@ -30,13 +34,22 @@ npx expo start
 |--------|-------|--------------|----------|
 | `ami_test` | `ami@georace.dev` | `password123` | `DK3A-BM42` |
 
-Il a une copie de ton run du 25/11 sur « Parcours du 25/11/2026 » (`course_id` gardé, 1 min 56 s, 1,2 km), ce qui donne une donnée pour le leaderboard.
+Données de test, modifiées à la main dans la DB locale (pas dans le code) :
+- **« Parcours du 25/11/2026 » appartient maintenant à `ami_test`.** Il en est le créateur, donc son fantôme est celui qu'on affronte, au rythme de l'enregistrement du parcours : 1 min 45 s pour 1,2 km. Le parcours a disparu de tes « Mes parcours ».
+- **Ton run du 25/11 à 15h38 sur ce parcours lui a été transféré** (1 min 56 s, 1,2 km) : il est supprimé de ton historique et reste chez `ami_test`, avec les mêmes stats.
+- Tes 2 autres runs du 25/11 sur ce parcours (13h41 et 13h43) y sont toujours liés.
+
+Sur ce parcours, il y a donc 3 runs : 2 à toi et 1 à `ami_test`, une donnée prête pour le leaderboard.
 
 **Scénarios à tester :**
 
 | Scénario | Étapes | Résultat attendu |
 |----------|--------|------------------|
 | Liste d'amis | Se connecter en `schustdev` → onglet Amis | `ami_test` dans « Mes amis » |
+| Page d'un ami | Onglet Amis → appuyer sur `ami_test` | Ses stats (1 course, 1,20 km), « Ses parcours » avec « Parcours du 25/11/2026 », « Ses dernières courses » |
+| Affronter un ami | Page d'`ami_test` → « Affronter » sur son parcours → GPS simulé ON → Aller au départ → Start → suivre le tracé | Retour sur l'écran Run avec son parcours en preview ; à l'arrivée : « 🏆 Tu as battu ami_test ! » ou « ami_test a été plus rapide », « Parcours « … » créé par ami_test », cartes « Temps de ami_test » / « vs ami_test » |
+| Perdre contre un ami | Même chose, mais sortir de plus de 30 m du tracé pendant 5 s | « 💀 Perdu ! » + « Perdu contre ami_test » |
+| Son propre parcours | Settings → Mes parcours → un de tes parcours → courir | « Tu as battu ton propre fantôme ! » / « Ton fantôme a été plus rapide », « créé par toi » |
 | Code ami | Onglet Amis → carte « Mon code ami » → Partager | Feuille de partage avec « Ajoute-moi sur GeoRace ! Mon code ami : XXXX-XXXX » ; code aussi visible dans Profil |
 | Ajouter par code | Créer un 3e compte → onglet Amis → taper `vwvv-j7tn` (code de `schustdev`) → Ajouter | Le joueur apparaît dans la recherche ; demande dans « Demandes envoyées » |
 | Ajouter par pseudo | Taper les 2 premières lettres d'un pseudo → Ajouter | Idem |
@@ -100,26 +113,56 @@ Si les deux joueurs s'envoient une demande au même moment, l'insert perdant tom
 - `src/stores/friendStore.js` : `loadFriends`, `search`, `sendRequest`, `accept`, `remove`, `reset`. Hors-ligne, il garde les listes déjà chargées.
 - `App.js` : les icônes des onglets passent par une table `TAB_ICONS` au lieu de ternaires imbriqués.
 
+## 4. Page d'un ami et l'affronter
+
+- **Appuyer sur un ami** (onglet Amis) ouvre sa page (`src/components/FriendProfileModal.js`) :
+  - ses stats (nombre de courses, distance totale) ;
+  - **« Ses parcours »**, avec la distance, son temps et un bouton **« Affronter »** ;
+  - **« Ses dernières courses »** (20 au maximum) : nom du parcours ou « Course libre », date, temps, distance.
+- **Affronter** sélectionne son parcours (`ghostMode = course:<id>`) et ramène sur l'écran Run, avec le parcours en preview. Le fantôme est **le créateur du parcours**, au rythme de son enregistrement, avec le même mécanisme que pour tes propres parcours. C'est impossible pendant une course.
+- Les parcours des amis vivent dans `courseStore.friendCourses`, séparés de « Mes parcours ». `getCourse` cherche dans les deux.
+- **Le nom de l'adversaire** est gardé pendant la course (`runStore.opponent` : `userId`, `username`, `courseName`, `self`), conservé en cas de crash, puis enregistré dans `raceResults.opponent`.
+- **Écran de fin** (`ResultsModal`) :
+  - « 🏆 Tu as battu ami_test ! », « ami_test a été plus rapide » ou « Perdu contre ami_test » ;
+  - « Parcours « … » créé par ami_test » ;
+  - les cartes « Temps de ami_test » et « vs ami_test », et la colonne du tableau des checkpoints à son nom.
+  - Sur ton propre parcours, c'est « ton propre fantôme », « créé par toi ». Pour les parcours prefab, rien ne change.
+
+**Backend :**
+- `GET /friends/:userId` : sa page. Renvoie `friend`, `stats` (`runs`, `distanceM`), `courses` (complets, pour pouvoir les courir) et `runs` (20 derniers, sans les points GPS). 404 si vous n'êtes pas amis.
+- **Les parcours sont visibles par leur créateur et ses amis** (avant : créateur seulement). `GET /courses/:id` les renvoie, et `POST /runs` garde le `courseId` d'un parcours d'ami. Pour un inconnu, ça reste 404 et `courseId` est remis à null. `GET /courses` (« Mes parcours ») ne renvoie toujours que les tiens.
+- Les parcours renvoient `creatorId` et `creatorName`.
+
 ## Fichiers touchés
 
 | Fichier | Changement |
 |---------|------------|
 | `src/backend/init.sql` | pseudo unique, table `friendships`, `gen_friend_code()` et `users.friend_code` |
-| `src/backend/server.js` | `publicFriend`, `normalizeFriendCode`, `friendCode` dans `publicUser`, 409 sur pseudo pris, routes `/users/search` et `/friends*` |
-| `src/services/api.js` | `searchUsers`, `getFriends`, `sendFriendRequest`, `acceptFriendRequest`, `removeFriend` |
+| `src/backend/server.js` | `publicFriend`, `normalizeFriendCode`, `friendCode` dans `publicUser`, 409 sur pseudo pris, routes `/users/search` et `/friends*`, `GET /friends/:userId`, `areFriends`, parcours visibles par les amis, `creatorId` / `creatorName` |
+| `src/services/api.js` | `searchUsers`, `getFriends`, `getFriend`, `sendFriendRequest`, `acceptFriendRequest`, `removeFriend` |
+| `src/components/FriendProfileModal.js` | nouveau : page d'un ami, « Affronter » |
+| `src/stores/courseStore.js` | `friendCourses`, `addFriendCourses`, `getCourse` cherche aussi dans les parcours d'amis |
+| `src/stores/runStore.js` | `opponent` (créateur du parcours couru) : au départ, dans le snapshot, dans `raceResults.opponent` |
+| `src/components/ResultsModal.js` | nom de l'adversaire et du créateur du parcours |
+| `src/screens/RunScreen.js` | preview des parcours d'amis |
 | `src/stores/friendStore.js` | nouveau : store des amis |
-| `src/screens/FriendsScreen.js` | nouveau : onglet Amis |
+| `src/screens/FriendsScreen.js` | nouveau : onglet Amis ; appui sur un ami → sa page |
 | `src/utils/friendCode.js` | nouveau : `formatFriendCode` (`DK3ABM42` → `DK3A-BM42`) |
 | `src/screens/ProfileScreen.js` | code ami |
 | `App.js` | onglet Amis, badge, chargement / remise à zéro selon le compte, `TAB_ICONS` |
-| `scripts/test-stores.js` | 8 tests amis avec un faux backend |
+| `scripts/test-stores.js` | 10 tests amis avec un faux backend |
 
 ## Tests effectués
 
 - ✅ Migration appliquée deux fois de suite sur la DB locale, sans erreur.
 - ✅ API sur la vraie DB (serveur sur le port 3999, 3 comptes jetables) : **26/26**. Ça couvre le pseudo unique, la recherche (sans soi, sans email, `%` échappé, par code avec tiret et minuscules), les demandes (201, doublon 409, soi-même 400, inconnu 404), l'acceptation (seul le destinataire peut accepter), « déjà amis » 409, les demandes croisées, le retrait des deux côtés, le refus, l'UUID invalide, l'auth obligatoire et les codes amis. Les comptes jetables ont été supprimés.
   - Bug trouvé et corrigé pendant ces tests : une fois amis, refaire une demande depuis l'autre compte disait « demande déjà envoyée » au lieu de « déjà amis ».
-- ✅ `npm run test:stores` : 42/42.
+- ✅ Page d'un ami et parcours partagés, sur la vraie DB : **10/10**. Couvre :
+  - le créateur renvoyé par `POST /courses` ;
+  - un non-ami : page 404, parcours caché, `courseId` ignoré ;
+  - un ami : page avec parcours (points inclus), runs (sans points) et stats, parcours visible, run lié à son parcours avec l'`opponent` enregistré ;
+  - un inconnu toujours 404, « Mes parcours » limité aux siens, et `/friends/requests` qui n'est pas pris pour un id d'ami.
+- ✅ `npm run test:stores` : 44/44.
 - ✅ `npx expo export --platform android` : l'appli compile.
 - ⏳ **Pas encore testé sur téléphone.**
 
@@ -129,9 +172,12 @@ Si les deux joueurs s'envoient une demande au même moment, l'insert perdant tom
 - **Pas de cache hors-ligne** : sans backend au lancement, la liste d'amis est vide (comme « Mes parcours »).
 - **Pas de blocage** d'un joueur : un joueur refusé peut redemander. À ajouter si le spam devient un problème (statut `blocked`).
 - **Le code ami ne peut pas être régénéré** : c'est possible plus tard avec un `UPDATE users SET friend_code = gen_friend_code()`.
-- **Les parcours restent privés** : un ami ne peut pas encore courir ton parcours. Ce sera `courses.visibility`, sur la branche leaderboard.
-- Le run copié pour `ami_test` est identique au tien (même temps) : égalité au leaderboard.
+- **Visibilité des parcours** : un parcours est visible par tous les amis de son créateur, sans réglage. Un `courses.visibility` (privé / amis / public) sera utile pour le leaderboard public.
+- **On affronte le créateur du parcours, pas le meilleur run d'un ami** : courir contre le run d'`ami_test` sur le parcours de quelqu'un d'autre n'est pas encore possible (il faudrait un ghost à partir d'un run).
+- **Les parcours d'amis ne sont pas gardés au redémarrage** : il faut repasser par la page de l'ami pour le resélectionner.
+- La page d'un ami ne se rafraîchit pas toute seule : il faut la fermer et la rouvrir.
 
 ## Historique des modifs
 
 - **2026-12-15 :** création de la branche ; pseudo unique, table `friendships`, routes amis, onglet Amis avec badge ; code ami (génération en DB, recherche et ajout par code, partage) ; compte de test `ami_test` dans la DB locale.
+- **2026-12-15 :** page d'un ami (stats, parcours, dernières courses), « Affronter » son parcours contre son fantôme, nom de l'adversaire et du créateur dans l'écran de fin ; parcours visibles par les amis du créateur. DB locale : « Parcours du 25/11/2026 » et ton run de 15h38 transférés à `ami_test`.
