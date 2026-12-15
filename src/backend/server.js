@@ -38,13 +38,22 @@ function normalizeFriendCode(value) {
   return FRIEND_CODE_RE.test(code) ? code : null;
 }
 
+// Faster than this on average over the course = not a real race (the dev
+// joystick goes up to 60 km/h). Measured on the course distance, which the
+// app cannot change.
+const MAX_RACE_SPEED_KMH = 65;
+
 // SQL condition on runs `r`: a race that counts in the leaderboards, i.e.
-// finished (race results saved), not lost, not flagged "non validée".
-// Trusts the app for now: the server-side check comes with the anti-cheat.
+// finished (race results saved), not lost, not flagged "non validée", and not
+// faster than MAX_RACE_SPEED_KMH. Otherwise trusts the app for now: the
+// server-side check of the track comes with the anti-cheat.
 // (race_results is the JSON null, not SQL NULL, when the app sent none.)
+// m/ms * 3600 = km/h
 const VALID_RACE = `jsonb_typeof(r.race_results) = 'object'
   AND COALESCE((r.race_results->>'lost')::boolean, false) = false
-  AND COALESCE((r.race_results->'offRoute'->>'valid')::boolean, true) = true`;
+  AND COALESCE((r.race_results->'offRoute'->>'valid')::boolean, true) = true
+  AND r.duration_ms > 0
+  AND (SELECT distance_m FROM courses WHERE courses.id = r.course_id) / r.duration_ms * 3600 <= ${MAX_RACE_SPEED_KMH}`;
 
 function publicRun(run) {
   return {
