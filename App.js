@@ -13,6 +13,7 @@ import HistoryScreen from './src/screens/HistoryScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 import ProfileScreen from './src/screens/ProfileScreen';
 import FriendsScreen from './src/screens/FriendsScreen';
+import LeaderboardScreen from './src/screens/LeaderboardScreen';
 import AuthScreen from './src/screens/AuthScreen';
 import CourseDraftModal from './src/components/CourseDraftModal';
 
@@ -22,6 +23,7 @@ const TAB_ICONS = {
   Run: 'play',
   Historique: 'time',
   Amis: 'people',
+  Classement: 'trophy',
   Profil: 'person',
   Settings: 'settings',
 };
@@ -90,6 +92,7 @@ export default function App() {
             component={FriendsScreen}
             options={{ tabBarBadge: incomingCount > 0 ? incomingCount : undefined }}
           />
+          <Tab.Screen name="Classement" component={LeaderboardScreen} />
           <Tab.Screen name="Profil" component={ProfileScreen} />
           <Tab.Screen name="Settings" component={SettingsScreen} />
         </Tab.Navigator>

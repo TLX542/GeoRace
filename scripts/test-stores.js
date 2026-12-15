@@ -50,7 +50,9 @@ api.deleteCourse = async (id) => { const i = serverCourses.findIndex((c) => c.id
 let fetchHandler = null;
 global.fetch = async (url) => (fetchHandler ? fetchHandler(url) : { ok: false });
 let user = { id: 'user-A' };
+const alerts = [];
 const mocks = {
+  'react-native': { Alert: { alert: (...args) => alerts.push(args) } },
   '@react-native-async-storage/async-storage': { __esModule: true, default: AsyncStorage },
   'expo-location': {
     requestForegroundPermissionsAsync: async () => ({ status: 'denied' }),
@@ -699,6 +701,26 @@ test('affronter: own course -> own ghost (self); a friend course is not added tw
   assert.equal(s.raceResults.opponent.courseName, 'Ligne perso');
   useCourseStore.getState().addFriendCourses([{ id: 'friend-Ligne ami', name: 'renamed' }]);
   assert.equal(useCourseStore.getState().friendCourses.filter((c) => c.id === 'friend-Ligne ami').length, 1);
+});
+
+test('classement: "Courir ce parcours" selects a friend course once, refused during a race', async () => {
+  const { selectCourseToRace } = require(path.join(SRC, 'services/raceCourse.js'));
+  const friendCourse = { id: 'friend-lb', name: 'Boucle de bob', creatorId: 'u-bob', creatorName: 'bob', points: [], checkpoints: [] };
+  store.setState({ isRunning: false, starting: false, refreshPreview: false });
+  assert.equal(selectCourseToRace(friendCourse), true);
+  assert.equal(selectCourseToRace(friendCourse), true);
+  assert.equal(store.getState().ghostMode, 'course:friend-lb');
+  assert.equal(store.getState().refreshPreview, true);
+  assert.equal(useCourseStore.getState().friendCourses.filter((c) => c.id === 'friend-lb').length, 1);
+  // own course: stays in "Mes parcours", not copied to the friends' list
+  const own = useCourseStore.getState().courses[0];
+  selectCourseToRace(own);
+  assert(!useCourseStore.getState().friendCourses.some((c) => c.id === own.id));
+  store.setState({ isRunning: true });
+  assert.equal(selectCourseToRace(friendCourse), false);
+  assert.equal(store.getState().ghostMode, `course:${own.id}`);
+  assert.equal(alerts.pop()[0], 'Course en cours');
+  store.setState({ isRunning: false });
 });
 
 // ---- friends (in-memory backend: relations of user-A with other players) ----

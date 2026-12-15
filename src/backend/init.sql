@@ -101,3 +101,7 @@ ALTER TABLE users ALTER COLUMN friend_code SET DEFAULT gen_friend_code();
 ALTER TABLE users ALTER COLUMN friend_code SET NOT NULL;
 
 CREATE UNIQUE INDEX IF NOT EXISTS users_friend_code_idx ON users (friend_code);
+
+-- Leaderboards: best times per course
+CREATE INDEX IF NOT EXISTS runs_course_id_duration_ms_idx
+  ON runs (course_id, duration_ms) WHERE course_id IS NOT NULL;

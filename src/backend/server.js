@@ -38,6 +38,14 @@ function normalizeFriendCode(value) {
   return FRIEND_CODE_RE.test(code) ? code : null;
 }
 
+// SQL condition on runs `r`: a race that counts in the leaderboards, i.e.
+// finished (race results saved), not lost, not flagged "non validée".
+// Trusts the app for now: the server-side check comes with the anti-cheat.
+// (race_results is the JSON null, not SQL NULL, when the app sent none.)
+const VALID_RACE = `jsonb_typeof(r.race_results) = 'object'
+  AND COALESCE((r.race_results->>'lost')::boolean, false) = false
+  AND COALESCE((r.race_results->'offRoute'->>'valid')::boolean, true) = true`;
+
 function publicRun(run) {
   return {
     id: run.id,
@@ -545,6 +553,104 @@ app.delete('/friends/:userId', requireAuth, async (req, res, next) => {
     );
     if (!result.rows[0]) return res.status(404).json({ error: 'Friend not found' });
     return res.status(204).send();
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// Courses the user can race (their own and their friends'), without the
+// track, with the number of ranked players and the user's best time / rank.
+app.get('/leaderboards', requireAuth, async (req, res, next) => {
+  try {
+    const result = await query(
+      `WITH visible AS (
+         SELECT id, user_id, name, distance_m, duration_ms, created_at FROM courses
+         WHERE user_id = $1 OR ${areFriends('user_id', '$1')}
+       ),
+       best AS (
+         SELECT r.course_id, r.user_id, min(r.duration_ms) AS best_ms
+         FROM runs r JOIN visible v ON v.id = r.course_id
+         WHERE ${VALID_RACE}
+         GROUP BY r.course_id, r.user_id
+       )
+       SELECT v.*, u.username AS creator_name,
+              (SELECT count(*)::int FROM best b WHERE b.course_id = v.id) AS players,
+              me.best_ms AS my_best_ms,
+              CASE WHEN me.best_ms IS NOT NULL THEN
+                (SELECT count(*)::int + 1 FROM best b WHERE b.course_id = v.id AND b.best_ms < me.best_ms)
+              END AS my_rank
+       FROM visible v
+       JOIN users u ON u.id = v.user_id
+       LEFT JOIN best me ON me.course_id = v.id AND me.user_id = $1
+       ORDER BY v.created_at DESC`,
+      [req.userId]
+    );
+    return res.json({
+      courses: result.rows.map((c) => ({
+        id: c.id,
+        name: c.name,
+        creatorId: c.user_id,
+        creatorName: c.creator_name,
+        distanceM: c.distance_m,
+        durationMs: c.duration_ms,
+        players: c.players,
+        myBestMs: c.my_best_ms,
+        myRank: c.my_rank,
+      })),
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// Ranking of a course: best valid race per player.
+//   scope=all (default): everyone who raced it; scope=friends: the user and their friends.
+app.get('/courses/:id/leaderboard', requireAuth, async (req, res, next) => {
+  try {
+    if (!UUID_RE.test(req.params.id)) return res.status(404).json({ error: 'Course not found' });
+    const scope = req.query.scope ?? 'all';
+    if (scope !== 'all' && scope !== 'friends') {
+      return res.status(400).json({ error: 'scope must be all or friends' });
+    }
+    const course = (
+      await query(
+        `SELECT ${COURSE_COLUMNS} FROM courses
+         WHERE id = $1 AND (user_id = $2 OR ${areFriends('user_id', '$2')})`,
+        [req.params.id, req.userId]
+      )
+    ).rows[0];
+    if (!course) return res.status(404).json({ error: 'Course not found' });
+
+    const result = await query(
+      `WITH best AS (
+         SELECT DISTINCT ON (r.user_id) r.user_id, r.id AS run_id, r.duration_ms, r.started_at
+         FROM runs r
+         WHERE r.course_id = $1 AND ${VALID_RACE}
+           AND ($3 = 'all' OR r.user_id = $2 OR ${areFriends('r.user_id', '$2')})
+         ORDER BY r.user_id, r.duration_ms, r.started_at
+       )
+       SELECT RANK() OVER (ORDER BY b.duration_ms)::int AS rank, b.*, u.username
+       FROM best b JOIN users u ON u.id = b.user_id
+       ORDER BY b.duration_ms, b.started_at`,
+      [course.id, req.userId, scope]
+    );
+    const entries = result.rows.map((e) => ({
+      rank: e.rank,
+      userId: e.user_id,
+      username: e.username,
+      durationMs: e.duration_ms,
+      runId: e.run_id,
+      startedAt: e.started_at,
+      isMe: e.user_id === req.userId,
+    }));
+    const { points, checkpoints, ...summary } = publicCourse(course);
+    return res.json({
+      course: summary,
+      scope,
+      total: entries.length,
+      entries: entries.slice(0, 50),
+      me: entries.find((e) => e.isMe) || null,
+    });
   } catch (error) {
     return next(error);
   }

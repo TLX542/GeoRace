@@ -1,9 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { api } from '../services/api';
-import { useCourseStore } from '../stores/courseStore';
-import { useRunStore } from '../stores/runStore';
+import { selectCourseToRace } from '../services/raceCourse';
 import { formatDuration } from '../utils/time';
 
 /**
@@ -32,14 +31,7 @@ export default function FriendProfileModal({ friend, onClose }) {
   }, [friend]);
 
   const raceCourse = (course) => {
-    const { isRunning, starting, setGhostMode, setRefreshPreview } = useRunStore.getState();
-    if (isRunning || starting) {
-      Alert.alert('Course en cours', 'Termine ta course avant d’en lancer une autre.');
-      return;
-    }
-    useCourseStore.getState().addFriendCourses(profile.courses);
-    setGhostMode(`course:${course.id}`);
-    setRefreshPreview(true);
+    if (!selectCourseToRace(course)) return;
     onClose();
     navigation.navigate('Run');
   };
