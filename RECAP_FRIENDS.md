@@ -115,7 +115,7 @@ Si les deux joueurs s'envoient une demande au même moment, l'insert perdant tom
 
 ## 4. Page d'un ami et l'affronter
 
-- **Appuyer sur un ami** (onglet Amis) ouvre sa page (`src/components/FriendProfileModal.js`) :
+- **Appuyer sur un ami** (onglet Amis, ligne avec une flèche ›) ou sur **« Voir »** à côté d'un ami dans les résultats de recherche ouvre sa page (`src/components/FriendProfileModal.js`) :
   - ses stats (nombre de courses, distance totale) ;
   - **« Ses parcours »**, avec la distance, son temps et un bouton **« Affronter »** ;
   - **« Ses dernières courses »** (20 au maximum) : nom du parcours ou « Course libre », date, temps, distance.
@@ -181,3 +181,4 @@ Si les deux joueurs s'envoient une demande au même moment, l'insert perdant tom
 
 - **2026-12-15 :** création de la branche ; pseudo unique, table `friendships`, routes amis, onglet Amis avec badge ; code ami (génération en DB, recherche et ajout par code, partage) ; compte de test `ami_test` dans la DB locale.
 - **2026-12-15 :** page d'un ami (stats, parcours, dernières courses), « Affronter » son parcours contre son fantôme, nom de l'adversaire et du créateur dans l'écran de fin ; parcours visibles par les amis du créateur. DB locale : « Parcours du 25/11/2026 » et ton run de 15h38 transférés à `ami_test`.
+- **2026-12-15 :** correctif : la page d'un ami ne s'ouvrait pas. Le `Modal` est sorti du `ScrollView`, une flèche › montre que les amis sont cliquables, et un bouton « Voir » est ajouté dans la recherche.
