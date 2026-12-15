@@ -33,7 +33,14 @@ npx expo start          # puis recharger l'appli (r dans le terminal Metro)
 | 25/11 16:38 | `ami_test` | 1:56 | 37 km/h | ✅ |
 | 15/12 12:35 | `schustdev` | 1:51 | 39 km/h | (pas son meilleur) |
 
+Il y a aussi 1:57 de `schustdev` le 15/12 à 13:18 (37 km/h), qui n'est pas son meilleur temps.
+
 Classement actuel : **1. schustdev 1:37, 2. ami_test 1:56.**
+
+À savoir pour lire ce classement :
+- **Le 1:56 d'`ami_test` est un run de `schustdev` qui lui a été transféré** (celui du 25/11 à 16:38, voir `RECAP_FRIENDS.md`). Rien n'est inversé entre les deux comptes.
+- **Le fantôme et le classement n'ont pas le même temps.** En course, on affronte le créateur au rythme de l'enregistrement du parcours (`courses.duration_ms` : 1:45 pour `ami_test`). Le classement montre son meilleur run (1:56). Décision du 15/12 : on garde ce comportement pour l'instant.
+- Le 1:37 de `schustdev` est un test au joystick, gardé volontairement.
 
 **Scénarios à tester :**
 
@@ -132,3 +139,4 @@ La règle est la constante `VALID_RACE` dans `server.js`. À part la vitesse, el
 
 - **2026-12-15 :** branche repartie de `backend-feature-friends`. Classements par parcours (meilleur temps valide par joueur, Tous / Amis), onglet Classement, « Courir ce parcours », helper commun `selectCourseToRace`.
 - **2026-12-15 :** vitesse 60 km/h sur le GPS simulé ; règle de vitesse max au classement (65 km/h de moyenne sur la distance du parcours), qui sort le run de test à 0:28.
+- **2026-12-15 :** vérification du classement local : pas d'inversion entre `schustdev` et `ami_test` (explication ajoutée dans « Pour tester »). Aucun changement de code ni de données.
