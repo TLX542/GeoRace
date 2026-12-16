@@ -80,6 +80,14 @@ export const api = {
     request('/courses', { method: 'POST', body: JSON.stringify(body) }),
   getCourses: () => request('/courses'),
   deleteCourse: (id) => request(`/courses/${id}`, { method: 'DELETE' }),
+  searchUsers: (q) => request(`/users/search?q=${encodeURIComponent(q)}`),
+  getFriends: () => request('/friends'),
+  getFriend: (userId) => request(`/friends/${userId}`),
+  sendFriendRequest: (username) =>
+    request('/friends/requests', { method: 'POST', body: JSON.stringify({ username }) }),
+  acceptFriendRequest: (userId) =>
+    request(`/friends/requests/${userId}/accept`, { method: 'POST' }),
+  removeFriend: (userId) => request(`/friends/${userId}`, { method: 'DELETE' }),
 };
 
 export default { api, setAuthToken, clearAuthToken };

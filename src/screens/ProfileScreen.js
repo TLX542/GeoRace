@@ -2,6 +2,7 @@ import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useAuthStore } from '../stores/authStore';
 import { useRunStore } from '../stores/runStore';
+import { formatFriendCode } from '../utils/friendCode';
 
 /**
  * Profile page: shows the signed-in user's account info and run stats.
@@ -22,6 +23,12 @@ export default function ProfileScreen() {
           <>
             <Text style={styles.fieldLabel}>Nom d'utilisateur</Text>
             <Text style={styles.fieldValue}>{user.username}</Text>
+            {user.friendCode ? (
+              <>
+                <Text style={styles.fieldLabel}>Code ami</Text>
+                <Text style={styles.fieldValue} selectable>{formatFriendCode(user.friendCode)}</Text>
+              </>
+            ) : null}
             <Text style={styles.fieldLabel}>E-mail</Text>
             <Text style={styles.fieldValue}>{user.email}</Text>
             <Text style={styles.fieldLabel}>Membre depuis</Text>
