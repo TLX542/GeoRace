@@ -122,7 +122,9 @@ export default function FriendsScreen() {
             <Text style={[styles.section, styles.firstSection]}>Activité</Text>
             {notifications.slice(0, MAX_ACTIVITY).map((n) => (
               <View key={n.id} style={[styles.row, n.unread && styles.rowUnread]}>
-                <Text style={styles.activityIcon}>👻</Text>
+                <View style={styles.avatar}>
+                  <Text style={styles.avatarText}>{n.user.username.charAt(0).toUpperCase()}</Text>
+                </View>
                 <View style={styles.rowText}>
                   <Text style={styles.name} numberOfLines={2}>{n.user.username} a battu ton fantôme</Text>
                   <Text style={styles.subtitle} numberOfLines={2}>
@@ -292,9 +294,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#1DB954',
   },
-  activityIcon: {
-    fontSize: 26,
-  },
+
   empty: {
     color: '#999',
     fontSize: 14,

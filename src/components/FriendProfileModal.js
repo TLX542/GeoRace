@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
+import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api } from '../services/api';
 import { selectCourseToRace } from '../services/raceCourse';
 import { formatDuration } from '../utils/time';
@@ -13,6 +15,7 @@ import { formatDuration } from '../utils/time';
  */
 export default function FriendProfileModal({ friend, onClose }) {
   const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
   const [profile, setProfile] = useState(null);
   const [error, setError] = useState(null);
 
@@ -38,69 +41,74 @@ export default function FriendProfileModal({ friend, onClose }) {
 
   return (
     <Modal visible={!!friend} animationType="slide" onRequestClose={onClose}>
-      <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-        <View style={styles.header}>
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>{friend?.username.charAt(0).toUpperCase()}</Text>
-          </View>
-          <Text style={styles.name}>{friend?.username}</Text>
-          {friend?.since ? (
-            <Text style={styles.subtitle}>Amis depuis le {new Date(friend.since).toLocaleDateString()}</Text>
-          ) : null}
+      <View style={styles.container}>
+        {/* Always visible: the page can be long (20 runs) */}
+        <View style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
+          <TouchableOpacity style={styles.back} onPress={onClose} hitSlop={12}>
+            <Ionicons name="chevron-back" size={26} color="#111" />
+            <Text style={styles.backText}>Amis</Text>
+          </TouchableOpacity>
         </View>
-
-        {error ? <Text style={styles.error}>{error}</Text> : null}
-        {!profile && !error ? <ActivityIndicator style={styles.spinner} color="#111" /> : null}
-
-        {profile ? (
-          <>
-            <View style={styles.statRow}>
-              <View style={styles.stat}>
-                <Text style={styles.statValue}>{profile.stats.runs}</Text>
-                <Text style={styles.statLabel}>Courses</Text>
-              </View>
-              <View style={styles.stat}>
-                <Text style={styles.statValue}>{(profile.stats.distanceM / 1000).toFixed(2)} km</Text>
-                <Text style={styles.statLabel}>Distance totale</Text>
-              </View>
+        <ScrollView style={styles.container} contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 32 }]}>
+          <View style={styles.header}>
+            <View style={styles.avatar}>
+              <Text style={styles.avatarText}>{friend?.username.charAt(0).toUpperCase()}</Text>
             </View>
+            <Text style={styles.name}>{friend?.username}</Text>
+            {friend?.since ? (
+              <Text style={styles.subtitle}>Amis depuis le {new Date(friend.since).toLocaleDateString()}</Text>
+            ) : null}
+          </View>
 
-            <Text style={styles.section}>Ses parcours</Text>
-            {profile.courses.length === 0 ? <Text style={styles.empty}>Aucun parcours créé.</Text> : null}
-            {profile.courses.map((course) => (
-              <View key={course.id} style={styles.row}>
-                <View style={styles.rowText}>
-                  <Text style={styles.rowTitle}>{course.name}</Text>
-                  <Text style={styles.rowSubtitle}>
-                    {(course.distanceM / 1000).toFixed(2)} km · son temps {formatDuration(course.durationMs)}
-                  </Text>
+          {error ? <Text style={styles.error}>{error}</Text> : null}
+          {!profile && !error ? <ActivityIndicator style={styles.spinner} color="#111" /> : null}
+
+          {profile ? (
+            <>
+              <View style={styles.statRow}>
+                <View style={styles.stat}>
+                  <Text style={styles.statValue}>{profile.stats.runs}</Text>
+                  <Text style={styles.statLabel}>Courses</Text>
                 </View>
-                <TouchableOpacity style={styles.button} onPress={() => raceCourse(course)}>
-                  <Text style={styles.buttonText}>Affronter</Text>
-                </TouchableOpacity>
-              </View>
-            ))}
-
-            <Text style={styles.section}>Ses dernières courses</Text>
-            {profile.runs.length === 0 ? <Text style={styles.empty}>Aucune course.</Text> : null}
-            {profile.runs.map((run) => (
-              <View key={run.id} style={styles.row}>
-                <View style={styles.rowText}>
-                  <Text style={styles.rowTitle}>{run.courseName || 'Course libre'}</Text>
-                  <Text style={styles.rowSubtitle}>
-                    {new Date(run.startedAt).toLocaleDateString()} · {formatDuration(run.durationMs)} ·{' '}
-                    {(run.distanceM / 1000).toFixed(2)} km
-                  </Text>
+                <View style={styles.stat}>
+                  <Text style={styles.statValue}>{(profile.stats.distanceM / 1000).toFixed(2)} km</Text>
+                  <Text style={styles.statLabel}>Distance totale</Text>
                 </View>
               </View>
-            ))}
-          </>
-        ) : null}
 
-        <TouchableOpacity style={styles.close} onPress={onClose}>
-          <Text style={styles.closeText}>Fermer</Text>
-        </TouchableOpacity>
-      </ScrollView>
+              <Text style={styles.section}>Ses parcours</Text>
+              {profile.courses.length === 0 ? <Text style={styles.empty}>Aucun parcours créé.</Text> : null}
+              {profile.courses.map((course) => (
+                <View key={course.id} style={styles.row}>
+                  <View style={styles.rowText}>
+                    <Text style={styles.rowTitle}>{course.name}</Text>
+                    <Text style={styles.rowSubtitle}>
+                      {(course.distanceM / 1000).toFixed(2)} km · son temps {formatDuration(course.durationMs)}
+                    </Text>
+                  </View>
+                  <TouchableOpacity style={styles.button} onPress={() => raceCourse(course)}>
+                    <Text style={styles.buttonText}>Affronter</Text>
+                  </TouchableOpacity>
+                </View>
+              ))}
+
+              <Text style={styles.section}>Ses dernières courses</Text>
+              {profile.runs.length === 0 ? <Text style={styles.empty}>Aucune course.</Text> : null}
+              {profile.runs.map((run) => (
+                <View key={run.id} style={styles.row}>
+                  <View style={styles.rowText}>
+                    <Text style={styles.rowTitle}>{run.courseName || 'Course libre'}</Text>
+                    <Text style={styles.rowSubtitle}>
+                      {new Date(run.startedAt).toLocaleDateString()} · {formatDuration(run.durationMs)} ·{' '}
+                      {(run.distanceM / 1000).toFixed(2)} km
+                    </Text>
+                  </View>
+                </View>
+              ))}
+            </>
+          ) : null}
+        </ScrollView>
+      </View>
     </Modal>
   );
 }
@@ -110,10 +118,26 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#fff',
   },
+  topBar: {
+    paddingHorizontal: 12,
+    paddingBottom: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#EEE',
+    backgroundColor: '#fff',
+  },
+  back: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+  },
+  backText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#111',
+  },
   content: {
     paddingHorizontal: 20,
-    paddingTop: 48,
-    paddingBottom: 32,
+    paddingTop: 16,
     gap: 10,
   },
   header: {
@@ -212,19 +236,5 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontWeight: '700',
     fontSize: 13,
-  },
-  close: {
-    marginTop: 24,
-    height: 48,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#DDD',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  closeText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#333',
   },
 });
