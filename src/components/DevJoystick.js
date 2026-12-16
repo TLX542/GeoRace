@@ -12,9 +12,9 @@ import { EPITECH_NANCY_ANCHOR } from '../data/prefab-ghosts';
 
 const RADIUS = 50;
 const KNOB = 44;
-// Speed at full stick. Kept under 43 km/h: faster points are dropped as GPS
-// jumps when a recording becomes a course (services/course.js)
-const SPEEDS_KMH = [6, 12, 20, 40];
+// Speed at full stick. 60 km/h is for racing only: above 43 km/h, points are
+// dropped as GPS jumps when a recording becomes a course (services/course.js)
+const SPEEDS_KMH = [6, 12, 20, 40, 60];
 const DEFAULT_SPEED_IDX = 1;
 
 /**

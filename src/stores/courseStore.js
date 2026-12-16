@@ -2,11 +2,13 @@ import { create } from 'zustand';
 import { api } from '../services/api';
 
 /**
- * Courses (races) created by the logged-in user from a recorded track.
- * Private for now: the backend only returns the user's own courses.
+ * Courses (races) created by the logged-in user from a recorded track, plus
+ * the friends' courses opened from their page (to race them).
+ * Each course has creatorId / creatorName: the creator is the ghost.
  */
 export const useCourseStore = create((set, get) => ({
   courses: [],
+  friendCourses: [],
   loading: false,
 
   async loadCourses() {
@@ -39,7 +41,13 @@ export const useCourseStore = create((set, get) => ({
     set({ courses: get().courses.filter((c) => c.id !== id) });
   },
 
+  /** Makes a friend's courses raceable (ghostMode 'course:<id>'). */
+  addFriendCourses(courses) {
+    const ids = new Set(courses.map((c) => c.id));
+    set({ friendCourses: [...courses, ...get().friendCourses.filter((c) => !ids.has(c.id))] });
+  },
+
   getCourse(id) {
-    return get().courses.find((c) => c.id === id) || null;
+    return get().courses.find((c) => c.id === id) || get().friendCourses.find((c) => c.id === id) || null;
   },
 }));
