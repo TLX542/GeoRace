@@ -1,25 +1,49 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-const RUNS_KEY = 'georace:runs';
+// Runs not yet uploaded to the backend (offline queue). Kept on the historical
+// key so runs saved locally by older builds get uploaded too.
+const PENDING_RUNS_KEY = 'georace:runs';
+// Snapshot of the run in progress, so it survives an app crash / kill.
+const ACTIVE_RUN_KEY = 'georace:activeRun';
 
-export async function loadRuns() {
-  const raw = await AsyncStorage.getItem(RUNS_KEY);
-  if (!raw) return [];
+async function readJson(key) {
+  const raw = await AsyncStorage.getItem(key);
+  if (!raw) return null;
   try {
-    const runs = JSON.parse(raw);
-    return Array.isArray(runs) ? runs : [];
+    return JSON.parse(raw);
   } catch (e) {
-    return [];
+    return null;
   }
 }
 
-export async function saveRun(run) {
-  const runs = await loadRuns();
+export async function loadPendingRuns() {
+  const runs = await readJson(PENDING_RUNS_KEY);
+  return Array.isArray(runs) ? runs : [];
+}
+
+export async function savePendingRuns(runs) {
+  await AsyncStorage.setItem(PENDING_RUNS_KEY, JSON.stringify(runs));
+}
+
+export async function addPendingRun(run) {
+  const runs = await loadPendingRuns();
   runs.unshift(run);
-  await AsyncStorage.setItem(RUNS_KEY, JSON.stringify(runs));
+  await savePendingRuns(runs);
   return runs;
 }
 
-export async function clearRuns() {
-  await AsyncStorage.removeItem(RUNS_KEY);
+export async function clearPendingRuns() {
+  await AsyncStorage.removeItem(PENDING_RUNS_KEY);
+}
+
+export async function loadActiveRun() {
+  return readJson(ACTIVE_RUN_KEY);
+}
+
+export async function saveActiveRun(snapshot) {
+  await AsyncStorage.setItem(ACTIVE_RUN_KEY, JSON.stringify(snapshot));
+}
+
+export async function clearActiveRun() {
+  await AsyncStorage.removeItem(ACTIVE_RUN_KEY);
 }

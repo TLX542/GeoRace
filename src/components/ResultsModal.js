@@ -39,13 +39,35 @@ export default function ResultsModal({ visible, results, onDismiss }) {
   } = results;
 
   const beatGhost = totalDeltaMs < 0;
+  // Race lost: the runner stayed too far from the path (see services/offRoute)
+  const lost = !!results.lost;
 
   return (
     <Modal visible={visible} animationType="slide" transparent={false} onRequestClose={onDismiss}>
       <View style={styles.root}>
         <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
           {/* Header */}
-          <Text style={styles.header}>🏁 Race Complete!</Text>
+          <Text style={styles.header}>{lost ? '💀 Perdu !' : '🏁 Race Complete!'}</Text>
+
+          {lost ? (
+            <View style={styles.invalid}>
+              <Text style={styles.invalidTitle}>Tu t'es perdu en route</Text>
+              <Text style={styles.invalidText}>
+                Tu es resté à plus de 30 m du parcours pendant plus de 5 secondes. Checkpoints atteints :{' '}
+                {results.checkpointsReached}/{results.checkpointsTotal}.
+              </Text>
+            </View>
+          ) : null}
+
+          {!lost && results.offRoute && !results.offRoute.valid ? (
+            <View style={styles.invalid}>
+              <Text style={styles.invalidTitle}>⚠️ Course non validée</Text>
+              <Text style={styles.invalidText}>
+                Trop de distance hors du tracé : {results.offRoute.totalM} m au total, plus longue sortie{' '}
+                {results.offRoute.maxStretchM} m (max 100 m d'affilée et 15 % du parcours, à plus de 20 m du tracé).
+              </Text>
+            </View>
+          ) : null}
 
           {/* Summary cards */}
           <View style={styles.cardRow}>
@@ -53,22 +75,26 @@ export default function ResultsModal({ visible, results, onDismiss }) {
               <Text style={styles.cardLabel}>Your time</Text>
               <Text style={styles.cardValue}>{formatDuration(totalTimeMs)}</Text>
             </View>
-            <View style={styles.card}>
-              <Text style={styles.cardLabel}>Ghost time</Text>
-              <Text style={styles.cardValue}>{formatDuration(totalGhostTimeMs)}</Text>
-            </View>
+            {!lost ? (
+              <View style={styles.card}>
+                <Text style={styles.cardLabel}>Ghost time</Text>
+                <Text style={styles.cardValue}>{formatDuration(totalGhostTimeMs)}</Text>
+              </View>
+            ) : null}
           </View>
 
           <View style={styles.cardRow}>
-            <View style={styles.card}>
-              <Text style={styles.cardLabel}>vs Ghost</Text>
-              <Text style={[styles.cardValue, beatGhost ? styles.ahead : styles.behind]}>
-                {formatDelta(totalDeltaMs)}
-              </Text>
-              <Text style={[styles.cardCaption, beatGhost ? styles.ahead : styles.behind]}>
-                {beatGhost ? 'Beat ghost 🎉' : 'Ghost was faster'}
-              </Text>
-            </View>
+            {!lost ? (
+              <View style={styles.card}>
+                <Text style={styles.cardLabel}>vs Ghost</Text>
+                <Text style={[styles.cardValue, beatGhost ? styles.ahead : styles.behind]}>
+                  {formatDelta(totalDeltaMs)}
+                </Text>
+                <Text style={[styles.cardCaption, beatGhost ? styles.ahead : styles.behind]}>
+                  {beatGhost ? 'Beat ghost 🎉' : 'Ghost was faster'}
+                </Text>
+              </View>
+            ) : null}
             <View style={styles.card}>
               <Text style={styles.cardLabel}>Avg pace</Text>
               <Text style={styles.cardValue}>{avgPace} /km</Text>
@@ -120,6 +146,21 @@ export default function ResultsModal({ visible, results, onDismiss }) {
 }
 
 const styles = StyleSheet.create({
+  invalid: {
+    backgroundColor: '#FDEDEC',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 16,
+  },
+  invalidTitle: {
+    color: '#C0392B',
+    fontWeight: '700',
+    marginBottom: 4,
+  },
+  invalidText: {
+    color: '#7B241C',
+    fontSize: 13,
+  },
   root: {
     flex: 1,
     backgroundColor: '#0a0a1a',

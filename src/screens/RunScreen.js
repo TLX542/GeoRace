@@ -8,10 +8,20 @@ import GhostHUD from '../components/GhostHUD';
 import DebugHUD from '../components/DebugHUD';
 import CheckpointToast from '../components/CheckpointToast';
 import ResultsModal from '../components/ResultsModal';
+import DevJoystick from '../components/DevJoystick';
+import OffRouteBanner from '../components/OffRouteBanner';
+import { subscribeMockLocation } from '../services/mockLocation';
 import { useRunStore, buildCheckpoints } from '../stores/runStore';
+import { useCourseStore } from '../stores/courseStore';
 import { ghostDistanceAtTime, ghostPositionAtTime, ghostTimeAtDistance, buildGhostFromDummy, buildGhostFromPrefab, buildGhostFromPrefabAsync, buildGhostFromRun } from '../services/ghost';
 import { PREFAB_GHOSTS } from '../data/prefab-ghosts';
-import { ensureLocationPermissions, getCurrentLocation, getLastKnownLocation } from '../services/location';
+import {
+  ensureLocationPermissions,
+  getCurrentLocation,
+  getLastKnownLocation,
+  startLocationWatch,
+} from '../services/location';
+import { formatDuration } from '../utils/time';
 
 export default function RunScreen() {
   const init = useRunStore((s) => s.init);
@@ -21,6 +31,7 @@ export default function RunScreen() {
   const resumeRun = useRunStore((s) => s.resumeRun);
   const dismissResults = useRunStore((s) => s.dismissResults);
   const isRunning = useRunStore((s) => s.isRunning);
+  const isPaused = useRunStore((s) => s.isPaused);
   const starting = useRunStore((s) => s.starting);
   const startCountdown = useRunStore((s) => s.startCountdown);
   const distanceM = useRunStore((s) => s.distanceM);
@@ -37,17 +48,79 @@ export default function RunScreen() {
   const raceFinished = useRunStore((s) => s.raceFinished);
   const raceResults = useRunStore((s) => s.raceResults);
   const lastCrossedCheckpoint = useRunStore((s) => s.lastCrossedCheckpoint);
+  const recordingCourse = useRunStore((s) => s.recordingCourse);
+  const offRoute = useRunStore((s) => s.offRoute);
+  const courseCheckpoints = useRunStore((s) => s.courseCheckpoints);
+  const dropCourseCheckpoint = useRunStore((s) => s.dropCourseCheckpoint);
+  const courses = useCourseStore((s) => s.courses);
+  const loadCourses = useCourseStore((s) => s.loadCourses);
+  const recoverableRun = useRunStore((s) => s.recoverableRun);
+  const resumeRecoveredRun = useRunStore((s) => s.resumeRecoveredRun);
+  const saveRecoveredRun = useRunStore((s) => s.saveRecoveredRun);
+  const discardRecoveredRun = useRunStore((s) => s.discardRecoveredRun);
 
   const [previewGhost, setPreviewGhost] = useState(null);
   const [previewCoord, setPreviewCoord] = useState(null);
   const [userLocation, setUserLocation] = useState(null);
+  // Dev joystick position (null when the simulated GPS is off)
+  const [simulatedPosition, setSimulatedPosition] = useState(null);
+  const mockEnabled = !!simulatedPosition;
+  // Map follows the user (⊙ toggles it, on by default and at each race start)
+  const [following, setFollowing] = useState(true);
+  const racing = isRunning || starting;
   const tabBarHeight = useBottomTabBarHeight();
   const insets = useSafeAreaInsets();
   const bottomInset = Math.max(tabBarHeight, insets.bottom);
 
   useEffect(() => {
     init();
-  }, [init]);
+    loadCourses();
+  }, [init, loadCourses]);
+
+  // A run was interrupted (app crash / kill): offer to resume, save or discard it
+  useEffect(() => {
+    if (!recoverableRun) return;
+    const km = ((recoverableRun.distanceM || 0) / 1000).toFixed(2);
+    Alert.alert(
+      'Course interrompue',
+      `Une course non terminée a été trouvée (${km} km, ${formatDuration(recoverableRun.elapsedMs || 0)}).`,
+      [
+        { text: 'Supprimer', style: 'destructive', onPress: () => discardRecoveredRun() },
+        { text: 'Enregistrer', onPress: () => saveRecoveredRun() },
+        {
+          text: 'Reprendre',
+          onPress: async () => {
+            const result = await resumeRecoveredRun();
+            if (!result.ok) {
+              Alert.alert('GPS', 'GPS indisponible. La course est en pause, appuie sur Reprendre une fois le GPS actif.');
+            }
+          },
+        },
+      ],
+      { cancelable: false }
+    );
+  }, [recoverableRun, resumeRecoveredRun, saveRecoveredRun, discardRecoveredRun]);
+
+  // Outside a run, keep the user's position up to date while the map follows it
+  // (lighter GPS watch; during a run the store has its own precise one)
+  useEffect(() => {
+    if (racing || !following || mockEnabled) return undefined;
+    let cancelled = false;
+    let subscription = null;
+    (async () => {
+      if (!(await ensureLocationPermissions())) return;
+      const sub = await startLocationWatch(
+        (loc) => setUserLocation({ lat: loc.coords.latitude, lng: loc.coords.longitude }),
+        { precise: false }
+      );
+      if (cancelled) sub.remove();
+      else subscription = sub;
+    })().catch(() => {});
+    return () => {
+      cancelled = true;
+      subscription?.remove();
+    };
+  }, [racing, following, mockEnabled]);
 
   // Fetch an initial device location so the recenter button works even before
   // a run starts (the store's lastLocation is only populated during a run).
@@ -77,6 +150,13 @@ export default function RunScreen() {
       // while the new preview is being built.
       if (!cancelled) setPreviewGhost(null);
       if (!cancelled) setPreviewCoord(null);
+      if (ghostMode.startsWith('course:')) {
+        const course = courses.find((c) => `course:${c.id}` === ghostMode);
+        if (!cancelled) setPreviewGhost(course ? buildGhostFromRun(course) : null);
+        if (wasRefreshing) setRefreshPreview(false);
+        return;
+      }
+
       if (ghostMode === 'last' && lastRun) {
         const preview = buildGhostFromRun(lastRun);
         if (!cancelled) setPreviewGhost(preview);
@@ -95,7 +175,7 @@ export default function RunScreen() {
         let preview;
         try {
           preview = await Promise.race([
-            buildGhostFromPrefixAsync(prefab),
+            buildGhostFromPrefabAsync(prefab),
             new Promise((_, reject) =>
               setTimeout(() => reject(new Error('preview build timeout')), 10000)
             ),
@@ -131,9 +211,25 @@ export default function RunScreen() {
     return () => {
       cancelled = true;
     };
-  }, [ghostMode, lastRun, isRunning]);
+    // mockEnabled: rebuild the preview (e.g. test route "départ ici") from the
+    // simulated position when the dev joystick is toggled
+  }, [ghostMode, lastRun, isRunning, mockEnabled, courses]);
+
+  useEffect(() => {
+    if (!__DEV__) return undefined;
+    const sub = subscribeMockLocation((location) =>
+      setSimulatedPosition(
+        location ? { lat: location.coords.latitude, lng: location.coords.longitude } : null
+      )
+    );
+    return () => sub.remove();
+  }, []);
 
   const activeGhost = isRunning ? ghostRun : previewGhost;
+  // Outside a run the store's lastLocation is stale (last run): use the live position
+  const mapLocation = racing
+    ? lastLocation || simulatedPosition || userLocation
+    : simulatedPosition || userLocation;
   const previewKey = `${ghostMode}-${previewGhost?.points?.length ?? 0}`;
   const ghostPosition = useMemo(
     () => (isRunning ? ghostPositionAtTime(activeGhost, elapsedMs) : null),
@@ -158,13 +254,20 @@ export default function RunScreen() {
     () => (isRunning || starting ? [] : buildCheckpoints(previewGhost)),
     [previewGhost, isRunning, starting]
   );
-  const activeCheckpoints = isRunning || starting ? checkpoints : previewCheckpoints;
+  // While recording a course, show the checkpoints dropped so far (in green)
+  const activeCheckpoints = recordingCourse
+    ? courseCheckpoints.map((cp) => ({ ...cp, reached: true }))
+    : isRunning || starting
+      ? checkpoints
+      : previewCheckpoints;
 
-  const handleStart = async () => {
-    const result = await startRun();
+  const handleStart = async (options) => {
+    const result = await startRun(options);
     if (!result.ok) {
       if (result.error === 'not_at_start') {
         Alert.alert('GPS', 'Move to the start point to begin the race.');
+      } else if (result.error === 'course_missing') {
+        Alert.alert('Parcours', 'Ce parcours est introuvable. Choisis-en un autre dans Settings.');
       } else {
         const message =
           result.error === 'permission'
@@ -172,6 +275,27 @@ export default function RunScreen() {
             : "GPS indisponible. Active le service de localisation et reessaie.";
         Alert.alert('GPS', message);
       }
+    }
+  };
+
+  const handleRecordCourse = () => {
+    Alert.alert(
+      'Créer un parcours',
+      "Cours le tracé que tu veux transformer en parcours. Le départ et l'arrivée sont le début et la fin de ton enregistrement. Appuie sur « Checkpoint » pour en poser un là où tu es ; d'autres seront ajoutés automatiquement dans les virages.",
+      [
+        { text: 'Annuler', style: 'cancel' },
+        { text: 'Commencer', onPress: () => handleStart({ recordCourse: true }) },
+      ]
+    );
+  };
+
+  const handleDropCheckpoint = () => {
+    const result = dropCourseCheckpoint();
+    if (result.ok) return;
+    if (result.error === 'too_close') {
+      Alert.alert('Checkpoint', 'Trop proche du checkpoint précédent. Avance un peu avant d\'en poser un autre.');
+    } else if (result.error === 'no_position') {
+      Alert.alert('Checkpoint', 'Pas encore de position GPS, réessaie dans un instant.');
     }
   };
 
@@ -198,17 +322,38 @@ export default function RunScreen() {
         ghostPoints={activeGhost?.points}
         ghostPosition={ghostPosition}
         checkpoints={activeCheckpoints}
-        lastLocation={lastLocation || userLocation}
-      />
+        trailPoints={recordingCourse && isRunning ? points : null}
+        racing={racing}
+        following={following}
+        onFollowingChange={setFollowing}
+        lastLocation={mapLocation}
+        simulatedPosition={simulatedPosition}
+      >
+        {__DEV__ ? (
+          <DevJoystick
+            enabled={mockEnabled}
+            isRunning={isRunning || starting}
+            raceStart={previewGhost?.points?.[0]}
+          />
+        ) : null}
+      </MapRun>
       {showGhost ? <GhostHUD deltaMs={deltaMs} /> : null}
       {/* Checkpoint crossing toast */}
       <CheckpointToast checkpoint={lastCrossedCheckpoint} hasGhost={!!activeGhost} />
+      {isRunning ? <OffRouteBanner offRoute={offRoute} elapsedMs={elapsedMs} /> : null}
       <RunControls
         isRunning={isRunning}
+        isPaused={isPaused}
         distanceM={distanceM}
         elapsedMs={elapsedMs}
-        onStart={handleStart}
+        onStart={() => handleStart()}
         onStop={handleStop}
+        onPause={handlePause}
+        onResume={handleResume}
+        onRecordCourse={handleRecordCourse}
+        onDropCheckpoint={handleDropCheckpoint}
+        recordingCourse={recordingCourse}
+        courseCheckpointCount={courseCheckpoints.length}
         starting={starting}
         startCountdown={startCountdown}
         bottomInset={3}

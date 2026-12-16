@@ -4,10 +4,17 @@ import { formatDuration, paceFrom } from '../utils/time';
 
 export default function RunControls({
   isRunning,
+  isPaused = false,
   distanceM,
   elapsedMs,
   onStart,
   onStop,
+  onPause,
+  onResume,
+  onRecordCourse,
+  onDropCheckpoint,
+  recordingCourse = false,
+  courseCheckpointCount = 0,
   starting = false,
   startCountdown = 0,
   bottomInset = 0,
@@ -31,18 +38,48 @@ export default function RunControls({
         </View>
       </View>
 
+      {recordingCourse && (isRunning || countdownActive) ? (
+        <Text style={styles.recordingBanner}>
+          {`● Création de parcours · ${courseCheckpointCount} checkpoint${courseCheckpointCount > 1 ? 's posés' : ' posé'}`}
+        </Text>
+      ) : null}
+
       {!isRunning ? (
-        <TouchableOpacity
-          style={[styles.button, styles.start, countdownActive && styles.disabled]}
-          onPress={onStart}
-          disabled={countdownActive}
-        >
-          <Text style={styles.buttonText}>{startCountdown > 0 ? `${startCountdown}` : 'Start'}</Text>
-        </TouchableOpacity>
+        <>
+          <TouchableOpacity
+            style={[styles.button, styles.start, countdownActive && styles.disabled]}
+            onPress={onStart}
+            disabled={countdownActive}
+          >
+            <Text style={styles.buttonText}>{startCountdown > 0 ? `${startCountdown}` : 'Start'}</Text>
+          </TouchableOpacity>
+          {onRecordCourse && !countdownActive ? (
+            <TouchableOpacity style={[styles.button, styles.secondary]} onPress={onRecordCourse}>
+              <Text style={styles.secondaryText}>Créer un parcours</Text>
+            </TouchableOpacity>
+          ) : null}
+        </>
       ) : (
-        <TouchableOpacity style={[styles.button, styles.stop]} onPress={onStop}>
-          <Text style={styles.buttonText}>Stop</Text>
-        </TouchableOpacity>
+        <View style={styles.row}>
+          <TouchableOpacity
+            style={[styles.button, styles.rowButton, isPaused ? styles.start : styles.pause]}
+            onPress={isPaused ? onResume : onPause}
+          >
+            <Text style={styles.buttonText}>{isPaused ? 'Reprendre' : 'Pause'}</Text>
+          </TouchableOpacity>
+          {recordingCourse ? (
+            <TouchableOpacity
+              style={[styles.button, styles.rowButton, styles.checkpoint, isPaused && styles.disabled]}
+              onPress={onDropCheckpoint}
+              disabled={isPaused}
+            >
+              <Text style={styles.buttonText}>Checkpoint</Text>
+            </TouchableOpacity>
+          ) : null}
+          <TouchableOpacity style={[styles.button, styles.rowButton, styles.stop]} onPress={onStop}>
+            <Text style={styles.buttonText}>{recordingCourse ? 'Terminer' : 'Stop'}</Text>
+          </TouchableOpacity>
+        </View>
       )}
     </View>
   );
@@ -80,8 +117,39 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     minHeight: 48,
   },
+  row: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  rowButton: {
+    flex: 1,
+  },
   start: {
     backgroundColor: '#1DB954',
+  },
+  pause: {
+    backgroundColor: '#F39C12',
+  },
+  checkpoint: {
+    backgroundColor: '#8E44AD',
+  },
+  secondary: {
+    marginTop: 8,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 2,
+    borderColor: '#111',
+  },
+  secondaryText: {
+    color: '#111',
+    fontSize: 16,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  recordingBanner: {
+    color: '#C0392B',
+    fontWeight: '600',
+    textAlign: 'center',
+    marginBottom: 8,
   },
   stop: {
     backgroundColor: '#E74C3C',

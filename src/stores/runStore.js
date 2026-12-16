@@ -2,40 +2,111 @@ import { create } from 'zustand';
 import { distanceMeters } from '../utils/distance';
 import { ensureLocationPermissions, startLocationWatch, getLastKnownLocation } from '../services/location';
 import { api } from '../services/api';
-import { clearRuns as clearRunsLocal, loadRuns as loadRunsLocal, saveRun as saveRunLocal } from '../services/storage';
+import {
+  addPendingRun,
+  clearActiveRun,
+  clearPendingRuns,
+  loadActiveRun,
+  loadPendingRuns,
+  saveActiveRun,
+  savePendingRuns,
+} from '../services/storage';
 import { buildGhostFromDummy, buildGhostFromPrefab, buildGhostFromPrefabAsync, buildGhostFromRun, ghostTimeAtCheckpoint } from '../services/ghost';
+import { uuidv4 } from '../utils/id';
+import { useAuthStore } from './authStore';
+import { useCourseStore } from './courseStore';
+import { MIN_CHECKPOINT_GAP_M } from '../services/course';
+import { INITIAL_OFF_ROUTE, isLost, offRouteSummary, updateOffRoute } from '../services/offRoute';
+
+function currentUserId() {
+  return useAuthStore.getState().user?.id ?? null;
+}
 
 /**
- * Fetches the user's runs from the backend. Falls back to local AsyncStorage
- * when the backend is unreachable so the app keeps working offline.
+ * Whether a locally stored run/snapshot belongs to the logged-in user.
+ * Runs saved by older builds have no userId and are given to whoever syncs first.
  */
-async function loadRunsFromServer() {
-  try {
-    const { runs } = await api.getRuns();
-    return runs;
-  } catch (error) {
-    console.warn(
-      '[GeoRace] backend indisponible, utilisation du stockage local:',
-      error.message
-    );
-    return loadRunsLocal();
+function isOwnedBy(run, userId) {
+  return !run.userId || run.userId === userId;
+}
+
+/**
+ * Uploads the logged-in user's runs queued locally while the backend was
+ * unreachable. Uploads are idempotent (clientId), so a run sent twice is not
+ * duplicated. Stops at the first network/auth error and keeps the rest for the
+ * next sync; runs rejected as invalid (400) are dropped so they don't block the queue.
+ * Other accounts' runs stay queued until that account logs in again.
+ */
+async function syncPendingRuns() {
+  const userId = currentUserId();
+  if (!userId) return;
+  let pending = await loadPendingRuns();
+  if (!pending.length) return;
+
+  // Runs saved by older builds have no clientId: assign one and persist it
+  // before uploading, so a retry reuses the same id.
+  if (pending.some((run) => !run.clientId)) {
+    pending = pending.map((run) => (run.clientId ? run : { ...run, clientId: uuidv4() }));
+    await savePendingRuns(pending);
+  }
+
+  const done = new Set();
+  for (const run of pending.filter((r) => isOwnedBy(r, userId))) {
+    try {
+      const { userId: _owner, ...body } = run;
+      await api.postRun(body);
+      done.add(run.clientId);
+    } catch (error) {
+      if (error.status === 400) {
+        console.warn('[GeoRace] run invalide ignoré:', error.message);
+        done.add(run.clientId);
+        continue;
+      }
+      break;
+    }
+  }
+
+  if (done.size) {
+    // Re-read: a run may have been queued while we were uploading.
+    const current = await loadPendingRuns();
+    await savePendingRuns(current.filter((run) => !done.has(run.clientId)));
   }
 }
 
 /**
- * Persists a run to the backend. Falls back to local AsyncStorage when the
- * backend is unreachable.
+ * Returns the user's runs: the backend ones plus those still waiting to be
+ * uploaded (flagged `pending`). Works offline with only the pending ones.
+ */
+async function loadRuns() {
+  try {
+    await syncPendingRuns();
+  } catch (error) {
+    console.warn('[GeoRace] synchronisation des runs impossible:', error.message);
+  }
+
+  const userId = currentUserId();
+  const pending = (await loadPendingRuns())
+    .filter((run) => isOwnedBy(run, userId))
+    .map((run) => ({ ...run, id: run.clientId, pending: true }));
+  try {
+    const { runs } = await api.getRuns();
+    return [...pending, ...runs].sort((a, b) => new Date(b.startedAt) - new Date(a.startedAt));
+  } catch (error) {
+    console.warn('[GeoRace] backend indisponible, utilisation du stockage local:', error.message);
+    return pending;
+  }
+}
+
+/**
+ * Persists a run to the backend, or queues it locally when the backend is
+ * unreachable (uploaded later by syncPendingRuns).
  */
 async function persistRun(run) {
   try {
     await api.postRun(run);
-    return;
   } catch (error) {
-    console.warn(
-      '[GeoRace] backend indisponible, sauvegarde locale:',
-      error.message
-    );
-    await saveRunLocal(run);
+    console.warn('[GeoRace] backend indisponible, sauvegarde locale:', error.message);
+    await addPendingRun({ ...run, userId: currentUserId() });
   }
 }
 import { PREFAB_GHOSTS } from '../data/prefab-ghosts';
@@ -44,19 +115,23 @@ import { paceFrom } from '../utils/time';
 const CHECKPOINT_RADIUS_METERS = 20;
 const START_PROXIMITY_METERS = 30;
 const START_COUNTDOWN_SECONDS = 5;
+const ACTIVE_RUN_SNAPSHOT_MS = 10000;
 
 function makePoint(location, startTime, pausedMs) {
   return {
     lat: location.coords.latitude,
     lng: location.coords.longitude,
     t: Math.max(0, Date.now() - startTime - (pausedMs || 0)),
+    // GPS accuracy (m), used to clean the track when it becomes a course
+    acc: location.coords.accuracy ?? null,
   };
 }
 
 export function buildCheckpoints(ghostRun, count = 4) {
   // If the ghost run was built from explicit checkpoints, use them directly
   if (ghostRun?.checkpoints?.length) {
-    return ghostRun.checkpoints.map((cp) => ({ lat: cp.lat, lng: cp.lng, reached: false }));
+    // ghostT: ghost time at this checkpoint when known (courses), robust to loops
+    return ghostRun.checkpoints.map((cp) => ({ lat: cp.lat, lng: cp.lng, ghostT: cp.t, reached: false }));
   }
 
   const points = ghostRun?.points;
@@ -134,6 +209,51 @@ export const useRunStore = create((set, get) => {
   // Holds data needed by doActualStart() after the countdown finishes
   let _pendingStart = null;
 
+  /** Saves the run in progress to AsyncStorage so it survives an app crash. */
+  function snapshotActiveRun() {
+    const state = get();
+    if (!state.isRunning || !state.startTime) return;
+    saveActiveRun({
+      userId: currentUserId(),
+      clientId: state.clientId,
+      startTime: state.startTime,
+      pausedMs: state.pausedMs,
+      pauseStartedAt: state.pauseStartedAt,
+      elapsedMs: state.elapsedMs,
+      distanceM: state.distanceM,
+      points: state.points,
+      checkpoints: state.checkpoints,
+      ghostRun: state.ghostRun,
+      startCoord: state.startCoord,
+      recordingCourse: state.recordingCourse,
+      courseCheckpoints: state.courseCheckpoints,
+      activeCourseId: state.activeCourseId,
+      offRoute: state.offRoute,
+      savedAt: Date.now(),
+    }).catch((err) => console.warn('[GeoRace] snapshot du run impossible:', err.message));
+  }
+
+  /** Ticks elapsedMs every second and snapshots the run every ACTIVE_RUN_SNAPSHOT_MS. */
+  function startElapsedTimer() {
+    let lastSnapshotAt = Date.now();
+    return setInterval(() => {
+      const state = get();
+      if (!state.isRunning) return;
+      if (state.isPaused) return;
+      const elapsedMs = Date.now() - state.startTime - state.pausedMs;
+      set({ elapsedMs });
+      // Lost even when the GPS stays silent
+      if (isLost(state.offRoute, elapsedMs)) {
+        loseRace();
+        return;
+      }
+      if (Date.now() - lastSnapshotAt >= ACTIVE_RUN_SNAPSHOT_MS) {
+        lastSnapshotAt = Date.now();
+        snapshotActiveRun();
+      }
+    }, 1000);
+  }
+
   /**
    * Computes the checkpoint objects that were newly crossed in this update,
    * enriching each with playerTimeMs, ghostTimeMs, and deltaMs.
@@ -153,7 +273,7 @@ export const useRunStore = create((set, get) => {
       const d = distanceMeters({ lat: nextPoint.lat, lng: nextPoint.lng }, cp);
       if (d <= CHECKPOINT_RADIUS_METERS) {
         const playerTimeMs = nextPoint.t;
-        const ghostTimeMs = ghostTimeAtCheckpoint(ghostRun, cp);
+        const ghostTimeMs = cp.ghostT ?? ghostTimeAtCheckpoint(ghostRun, cp);
         const deltaMs = playerTimeMs - ghostTimeMs;
         lastCrossed = { idx, playerTimeMs, ghostTimeMs, deltaMs };
         return { ...cp, reached: true, reachedAt: Date.now(), playerTimeMs, ghostTimeMs, deltaMs };
@@ -163,11 +283,28 @@ export const useRunStore = create((set, get) => {
     return { updatedCheckpoints: updated, lastCrossed };
   }
 
+  /** Race rule "stay on the path": off-route state after a new point (races only). */
+  function trackOffRoute(state, nextPoint, delta) {
+    if (!state.ghostRun?.points?.length || state.recordingCourse) return state.offRoute;
+    return updateOffRoute(state.offRoute, state.ghostRun.points, nextPoint, delta, nextPoint.t);
+  }
+
+  /** Race lost (too far from the path for too long): stop it and show "Perdu". */
+  function loseRace() {
+    const state = get();
+    if (!state.isRunning) return;
+    set({ isRunning: false });
+    finalizeRace(state.checkpoints, { lost: true }).catch((err) => {
+      console.error('[GeoRace] finalizeRace failed:', err);
+    });
+  }
+
   /**
    * Saves the run, computes race results, and marks the race as finished.
-   * Called automatically when all checkpoints are crossed.
+   * Called automatically when all checkpoints are crossed, or when the race is
+   * lost (`lost`: results only cover the checkpoints reached).
    */
-  async function finalizeRace(finalCheckpoints) {
+  async function finalizeRace(finalCheckpoints, { lost = false } = {}) {
     const state = get();
     // Clean up active timers / subscription
     state.watchSubscription?.remove();
@@ -178,33 +315,49 @@ export const useRunStore = create((set, get) => {
     const totalGhostTimeMs = state.ghostRun?.durationMs ?? 0;
     const totalDeltaMs = totalTimeMs - totalGhostTimeMs;
 
-    const checkpointStats = finalCheckpoints.map((cp, idx) => ({
-      index: idx + 1,
-      playerTimeMs: cp.playerTimeMs ?? 0,
-      ghostTimeMs: cp.ghostTimeMs ?? 0,
-      deltaMs: cp.deltaMs ?? 0,
-    }));
+    const checkpointStats = finalCheckpoints
+      .map((cp, idx) => ({
+        index: idx + 1,
+        reached: !!cp.reached,
+        playerTimeMs: cp.playerTimeMs ?? 0,
+        ghostTimeMs: cp.ghostTimeMs ?? 0,
+        deltaMs: cp.deltaMs ?? 0,
+      }))
+      .filter((cp) => !lost || cp.reached)
+      .map(({ reached, ...cp }) => cp);
 
     const raceResults = {
+      ...(lost
+        ? {
+            lost: true,
+            lostReason: 'off_route',
+            checkpointsReached: checkpointStats.length,
+            checkpointsTotal: finalCheckpoints.length,
+          }
+        : {}),
       totalTimeMs,
       totalGhostTimeMs,
       totalDeltaMs,
       totalDistanceM,
       avgPace: paceFrom(totalDistanceM, totalTimeMs),
       checkpoints: checkpointStats,
+      offRoute: offRouteSummary(state.offRoute, state.ghostRun?.distanceM ?? totalDistanceM),
     };
 
     const run = {
-      id: `${state.startTime}`,
+      id: state.clientId,
+      clientId: state.clientId,
       startedAt: state.startTime,
       durationMs: totalTimeMs,
       distanceM: totalDistanceM,
       points: state.points,
       raceResults,
+      courseId: state.activeCourseId || undefined,
     };
 
     await persistRun(run);
-    await reloadRuns();
+    await clearActiveRun();
+    await get().reloadRuns();
 
     set({
       isRunning: false,
@@ -218,6 +371,8 @@ export const useRunStore = create((set, get) => {
       pausedMs: 0,
       pauseStartedAt: null,
       skipNextDistance: false,
+      offRoute: INITIAL_OFF_ROUTE,
+      activeCourseId: null,
     });
   }
 
@@ -237,6 +392,7 @@ export const useRunStore = create((set, get) => {
     set({
       isRunning: true,
       starting: false,
+      clientId: uuidv4(),
       startTime,
       elapsedMs: 0,
       distanceM: 0,
@@ -261,12 +417,7 @@ export const useRunStore = create((set, get) => {
       lastCrossedCheckpoint: null,
     });
 
-    const timerId = setInterval(() => {
-      const state = get();
-      if (!state.isRunning) return;
-      if (state.isPaused) return;
-      set({ elapsedMs: Date.now() - state.startTime - state.pausedMs });
-    }, 1000);
+    const timerId = startElapsedTimer();
 
     let subscription;
     try {
@@ -279,7 +430,9 @@ export const useRunStore = create((set, get) => {
         if (!lastPoint) {
           const coord = { lat: nextPoint.lat, lng: nextPoint.lng };
           const nextGhost =
-            !state.ghostRun && state.ghostMode === 'dummy' ? buildGhostFromDummy(coord) : state.ghostRun;
+            !state.ghostRun && state.ghostMode === 'dummy' && !state.recordingCourse
+              ? buildGhostFromDummy(coord)
+              : state.ghostRun;
           const updatedCheckpoints =
             state.checkpoints.length === 0 ? buildCheckpoints(nextGhost) : state.checkpoints;
           set({
@@ -301,6 +454,7 @@ export const useRunStore = create((set, get) => {
         }
 
         const delta = state.skipNextDistance ? 0 : distanceMeters(lastPoint, nextPoint);
+        const offRoute = trackOffRoute(state, nextPoint, delta);
         const { updatedCheckpoints, lastCrossed } = applyCheckpointCrossings(
           state.checkpoints,
           nextPoint,
@@ -317,6 +471,19 @@ export const useRunStore = create((set, get) => {
           speed: location.coords.speed ?? null,
         };
 
+        if (isLost(offRoute, nextPoint.t)) {
+          set({
+            points: [...state.points, nextPoint],
+            distanceM: state.distanceM + delta,
+            elapsedMs: nextPoint.t,
+            lastLocation: newLocation,
+            lastUpdateMs: Date.now(),
+            offRoute,
+          });
+          loseRace();
+          return;
+        }
+
         if (allCrossed) {
           // Stop the run timer immediately so the elapsed time is frozen
           set({
@@ -327,6 +494,7 @@ export const useRunStore = create((set, get) => {
             lastLocation: newLocation,
             lastUpdateMs: Date.now(),
             lastCrossedCheckpoint: lastCrossed ?? state.lastCrossedCheckpoint,
+            offRoute,
             skipNextDistance: false,
             isRunning: false,
           });
@@ -343,6 +511,7 @@ export const useRunStore = create((set, get) => {
             lastUpdateMs: Date.now(),
             elapsedMs: Date.now() - state.startTime - state.pausedMs,
             lastCrossedCheckpoint: lastCrossed ?? state.lastCrossedCheckpoint,
+            offRoute,
             skipNextDistance: false,
           });
         }
@@ -363,6 +532,7 @@ export const useRunStore = create((set, get) => {
     startCountdown: 0,
     startCountdownTimerId: null,
     checkpoints: [],
+    clientId: null,
     startTime: null,
     elapsedMs: 0,
     distanceM: 0,
@@ -385,10 +555,93 @@ export const useRunStore = create((set, get) => {
     raceFinished: false,
     raceResults: null,
     lastCrossedCheckpoint: null,
+    // Snapshot of a run interrupted by an app crash/kill, found on launch
+    recoverableRun: null,
+    // Course creation: recording a track (no ghost), checkpoints dropped
+    // manually during it ({lat, lng, t}), and the finished recording waiting
+    // to be turned into a course ({run, manualCheckpoints}, see CourseDraftModal)
+    recordingCourse: false,
+    courseCheckpoints: [],
+    courseDraftSource: null,
+    // Course being raced (ghostMode 'course:<id>'), saved on the run
+    activeCourseId: null,
+    // Race rule "stay within 20 m of the path" (see services/offRoute)
+    offRoute: INITIAL_OFF_ROUTE,
 
     async init() {
-      const runs = await loadRunsFromServer();
-      set({ runs, lastRun: runs[0] || null });
+      const state = get();
+      if (!state.isRunning && !state.starting) {
+        const snapshot = await loadActiveRun().catch(() => null);
+        if (snapshot?.startTime && isOwnedBy(snapshot, currentUserId())) set({ recoverableRun: snapshot });
+      }
+      await get().reloadRuns();
+    },
+
+    /** Saves the interrupted run as it was at its last snapshot. */
+    async saveRecoveredRun() {
+      const snapshot = get().recoverableRun;
+      if (!snapshot) return;
+      set({ recoverableRun: null });
+      const run = {
+        id: snapshot.clientId,
+        clientId: snapshot.clientId,
+        startedAt: snapshot.startTime,
+        durationMs: snapshot.elapsedMs,
+        distanceM: snapshot.distanceM,
+        points: snapshot.points,
+      };
+      await persistRun(run);
+      await clearActiveRun();
+      await get().reloadRuns();
+      if (snapshot.recordingCourse) {
+        set({ courseDraftSource: { run, manualCheckpoints: snapshot.courseCheckpoints || [] } });
+      }
+    },
+
+    async discardRecoveredRun() {
+      set({ recoverableRun: null });
+      await clearActiveRun();
+    },
+
+    /**
+     * Restores the interrupted run and resumes GPS tracking. The time spent
+     * between the last snapshot and now counts as a pause.
+     */
+    async resumeRecoveredRun() {
+      const snapshot = get().recoverableRun;
+      if (!snapshot) return { ok: true };
+      const permOk = await ensureLocationPermissions();
+      if (!permOk) return { ok: false, error: 'permission' };
+
+      const lastPoint = snapshot.points?.[snapshot.points.length - 1];
+      set({
+        recoverableRun: null,
+        isRunning: true,
+        isPaused: true,
+        starting: false,
+        clientId: snapshot.clientId,
+        startTime: snapshot.startTime,
+        pausedMs: snapshot.pausedMs || 0,
+        pauseStartedAt: snapshot.pauseStartedAt ?? snapshot.savedAt,
+        elapsedMs: snapshot.elapsedMs,
+        distanceM: snapshot.distanceM,
+        points: snapshot.points || [],
+        checkpoints: snapshot.checkpoints || [],
+        ghostRun: snapshot.ghostRun,
+        startCoord: snapshot.startCoord,
+        recordingCourse: !!snapshot.recordingCourse,
+        courseCheckpoints: snapshot.courseCheckpoints || [],
+        activeCourseId: snapshot.activeCourseId || null,
+        offRoute: snapshot.offRoute || INITIAL_OFF_ROUTE,
+        lastLocation: lastPoint ? { lat: lastPoint.lat, lng: lastPoint.lng, accuracy: null, speed: null } : null,
+        lastUpdateMs: null,
+        skipNextDistance: false,
+        raceFinished: false,
+        raceResults: null,
+        lastCrossedCheckpoint: null,
+        timerId: startElapsedTimer(),
+      });
+      return get().resumeRun();
     },
 
     setGhostMode(mode) {
@@ -412,7 +665,12 @@ export const useRunStore = create((set, get) => {
       set({ raceFinished: false, raceResults: null });
     },
 
-    async startRun() {
+    /**
+     * @param {{recordCourse?: boolean}} options - recordCourse: record a track
+     *        to create a course (no ghost, no start point to reach)
+     */
+    async startRun(options = {}) {
+      const recordCourse = !!options.recordCourse;
       if (get().isRunning || get().starting) return { ok: true };
       const permOk = await ensureLocationPermissions();
       if (!permOk) return { ok: false, error: 'permission' };
@@ -429,8 +687,16 @@ export const useRunStore = create((set, get) => {
         : null;
 
       let ghostRun = null;
+      let activeCourseId = null;
       const mode = get().ghostMode;
-      if (mode === 'last' && get().lastRun) {
+      if (recordCourse) {
+        // Free recording: no ghost, no checkpoints
+      } else if (mode.startsWith('course:')) {
+        const course = useCourseStore.getState().getCourse(mode.replace('course:', ''));
+        if (!course) return { ok: false, error: 'course_missing' };
+        ghostRun = buildGhostFromRun(course);
+        activeCourseId = course.id;
+      } else if (mode === 'last' && get().lastRun) {
         ghostRun = buildGhostFromRun(get().lastRun);
       } else if (mode === 'dummy') {
         ghostRun = startCoord ? buildGhostFromDummy(startCoord) : null;
@@ -442,7 +708,7 @@ export const useRunStore = create((set, get) => {
         ghostRun = await buildGhostFromPrefabAsync(prefabWithPace, startCoord);
       }
 
-      if (!ghostRun && startCoord) {
+      if (!ghostRun && startCoord && !recordCourse) {
         ghostRun = buildGhostFromDummy(startCoord);
       }
 
@@ -472,6 +738,10 @@ export const useRunStore = create((set, get) => {
         checkpoints,
         isRunning: false,
         isPaused: false,
+        recordingCourse: recordCourse,
+        courseCheckpoints: [],
+        activeCourseId,
+        offRoute: INITIAL_OFF_ROUTE,
         startTime: null,
         elapsedMs: 0,
         distanceM: 0,
@@ -519,7 +789,10 @@ export const useRunStore = create((set, get) => {
         watchSubscription: null,
         elapsedMs: Date.now() - state.startTime - state.pausedMs,
         pauseStartedAt: Date.now(),
+        // The "lost" countdown restarts after the pause
+        offRoute: { ...state.offRoute, farSinceT: null },
       });
+      snapshotActiveRun();
       return { ok: true };
     },
 
@@ -545,6 +818,7 @@ export const useRunStore = create((set, get) => {
           const nextPoint = makePoint(location, current.startTime, current.pausedMs);
           const lastPoint = current.points[current.points.length - 1];
           const delta = current.skipNextDistance ? 0 : distanceMeters(lastPoint, nextPoint);
+          const offRoute = trackOffRoute(current, nextPoint, delta);
           const { updatedCheckpoints, lastCrossed } = applyCheckpointCrossings(
             current.checkpoints,
             nextPoint,
@@ -561,6 +835,19 @@ export const useRunStore = create((set, get) => {
             speed: location.coords.speed ?? null,
           };
 
+          if (isLost(offRoute, nextPoint.t)) {
+            set({
+              points: [...current.points, nextPoint],
+              distanceM: current.distanceM + delta,
+              elapsedMs: nextPoint.t,
+              lastLocation: newLocation,
+              lastUpdateMs: Date.now(),
+              offRoute,
+            });
+            loseRace();
+            return;
+          }
+
           if (allCrossed) {
             set({
               points: [...current.points, nextPoint],
@@ -570,6 +857,7 @@ export const useRunStore = create((set, get) => {
               lastLocation: newLocation,
               lastUpdateMs: Date.now(),
               lastCrossedCheckpoint: lastCrossed ?? current.lastCrossedCheckpoint,
+              offRoute,
               skipNextDistance: false,
               isRunning: false,
             });
@@ -585,6 +873,7 @@ export const useRunStore = create((set, get) => {
               lastUpdateMs: Date.now(),
               elapsedMs: Date.now() - current.startTime - current.pausedMs,
               lastCrossedCheckpoint: lastCrossed ?? current.lastCrossedCheckpoint,
+              offRoute,
               skipNextDistance: false,
             });
           }
@@ -610,6 +899,9 @@ export const useRunStore = create((set, get) => {
           starting: false,
           startCountdown: 0,
           startCountdownTimerId: null,
+          recordingCourse: false,
+          courseCheckpoints: [],
+          activeCourseId: null,
         });
         return null;
       }
@@ -620,7 +912,8 @@ export const useRunStore = create((set, get) => {
 
       const durationMs = state.elapsedMs;
       const run = {
-        id: `${state.startTime}`,
+        id: state.clientId,
+        clientId: state.clientId,
         startedAt: state.startTime,
         durationMs,
         distanceM: state.distanceM,
@@ -628,7 +921,8 @@ export const useRunStore = create((set, get) => {
       };
 
       await persistRun(run);
-      await reloadRuns();
+      await clearActiveRun();
+      await get().reloadRuns();
 
       set({
         isRunning: false,
@@ -639,18 +933,51 @@ export const useRunStore = create((set, get) => {
         pausedMs: 0,
         pauseStartedAt: null,
         skipNextDistance: false,
+        recordingCourse: false,
+        courseCheckpoints: [],
+        activeCourseId: null,
+        // A course recording opens the "create course" screen
+        courseDraftSource: state.recordingCourse
+          ? { run, manualCheckpoints: state.courseCheckpoints }
+          : get().courseDraftSource,
       });
 
       return run;
     },
 
+    /** Drops a course checkpoint at the current position while recording a course. */
+    dropCourseCheckpoint() {
+      const state = get();
+      if (!state.recordingCourse || !state.isRunning || state.isPaused) return { ok: false, error: 'not_recording' };
+      const last = state.points[state.points.length - 1];
+      if (!last) return { ok: false, error: 'no_position' };
+      const previous = state.courseCheckpoints[state.courseCheckpoints.length - 1];
+      if (previous && distanceMeters(previous, last) < MIN_CHECKPOINT_GAP_M) {
+        return { ok: false, error: 'too_close' };
+      }
+      set({ courseCheckpoints: [...state.courseCheckpoints, { lat: last.lat, lng: last.lng, t: last.t }] });
+      return { ok: true };
+    },
+
+    /** Opens the "create course" screen from an existing run (History). */
+    openCourseDraft(run) {
+      set({ courseDraftSource: { run, manualCheckpoints: [] } });
+    },
+
+    closeCourseDraft() {
+      set({ courseDraftSource: null });
+    },
+
     async reloadRuns() {
-      const runs = await loadRunsFromServer();
+      const runs = await loadRuns();
       set({ runs, lastRun: runs[0] || null });
     },
 
     async clearAllRuns() {
-      await clearRunsLocal();
+      const userId = currentUserId();
+      const others = (await loadPendingRuns()).filter((run) => run.userId && run.userId !== userId);
+      if (others.length) await savePendingRuns(others);
+      else await clearPendingRuns();
       set({ runs: [], lastRun: null });
     },
 

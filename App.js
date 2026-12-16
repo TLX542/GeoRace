@@ -12,6 +12,7 @@ import HistoryScreen from './src/screens/HistoryScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 import ProfileScreen from './src/screens/ProfileScreen';
 import AuthScreen from './src/screens/AuthScreen';
+import CourseDraftModal from './src/components/CourseDraftModal';
 
 const Tab = createBottomTabNavigator();
 
@@ -77,6 +78,7 @@ export default function App() {
           <Tab.Screen name="Profil" component={ProfileScreen} />
           <Tab.Screen name="Settings" component={SettingsScreen} />
         </Tab.Navigator>
+        <CourseDraftModal />
       </NavigationContainer>
     );
   }

@@ -1,7 +1,9 @@
-import React from 'react';
-import { Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useCallback } from 'react';
+import { Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { useAuthStore } from '../stores/authStore';
 import { useRunStore } from '../stores/runStore';
+import { useCourseStore } from '../stores/courseStore';
 import { PREFAB_GHOSTS } from '../data/prefab-ghosts';
 
 export default function SettingsScreen() {
@@ -11,6 +13,38 @@ export default function SettingsScreen() {
   const clearAllRuns = useRunStore((s) => s.clearAllRuns);
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
+  const courses = useCourseStore((s) => s.courses);
+  const loadCourses = useCourseStore((s) => s.loadCourses);
+  const deleteCourse = useCourseStore((s) => s.deleteCourse);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadCourses();
+    }, [loadCourses])
+  );
+
+  const selectGhost = (mode) => {
+    setGhostMode(mode);
+    setRefreshPreview(true);
+  };
+
+  const handleDeleteCourse = (course) => {
+    Alert.alert('Supprimer le parcours', `Supprimer « ${course.name} » ?`, [
+      { text: 'Annuler', style: 'cancel' },
+      {
+        text: 'Supprimer',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await deleteCourse(course.id);
+            if (ghostMode === `course:${course.id}`) selectGhost(`prefab:${PREFAB_GHOSTS[0].id}`);
+          } catch {
+            Alert.alert('Parcours', 'Suppression impossible (backend injoignable ?).');
+          }
+        },
+      },
+    ]);
+  };
 
   const handleClear = () => {
     Alert.alert('Supprimer les runs', 'Effacer tout l\'historique local ?', [
@@ -27,7 +61,7 @@ export default function SettingsScreen() {
   };
 
   return (
-    <View style={styles.container}>
+    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       <Text style={styles.title}>Settings</Text>
 
       {user && (
@@ -39,6 +73,31 @@ export default function SettingsScreen() {
           </TouchableOpacity>
         </>
       )}
+
+      <Text style={styles.section}>Mes parcours</Text>
+      <View style={styles.column}>
+        {courses.length === 0 ? (
+          <Text style={styles.empty}>
+            Aucun parcours. Crée-en un avec « Créer un parcours » sur l'écran Run, ou depuis un run de l'Historique.
+          </Text>
+        ) : null}
+        {courses.map((course) => {
+          const key = `course:${course.id}`;
+          return (
+            <TouchableOpacity
+              key={course.id}
+              style={[styles.choiceFull, ghostMode === key && styles.choiceActive]}
+              onPress={() => selectGhost(key)}
+              onLongPress={() => handleDeleteCourse(course)}
+            >
+              <Text style={styles.choiceText}>
+                {course.name} ({(course.distanceM / 1000).toFixed(2)} km, {course.checkpoints.length} checkpoints)
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+        {courses.length > 0 ? <Text style={styles.empty}>Appui long sur un parcours pour le supprimer.</Text> : null}
+      </View>
 
       <Text style={styles.section}>Parcours Nancy (prefab)</Text>
       <View style={styles.column}>
@@ -59,11 +118,26 @@ export default function SettingsScreen() {
         })}
       </View>
 
+      {__DEV__ && (
+        <>
+          <Text style={styles.section}>Test (dev uniquement)</Text>
+          <TouchableOpacity
+            style={[styles.choiceFull, ghostMode === 'dummy' && styles.choiceActive]}
+            onPress={() => {
+              setGhostMode('dummy');
+              setRefreshPreview(true);
+            }}
+          >
+            <Text style={styles.choiceText}>Parcours de test (départ ici)</Text>
+          </TouchableOpacity>
+        </>
+      )}
+
       <Text style={styles.section}>Donnees locales</Text>
       <TouchableOpacity style={styles.clearButton} onPress={handleClear}>
         <Text style={styles.clearText}>Supprimer l'historique</Text>
       </TouchableOpacity>
-    </View>
+    </ScrollView>
   );
 }
 
@@ -71,8 +145,15 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#fff',
+  },
+  content: {
     paddingHorizontal: 16,
     paddingTop: 16,
+    paddingBottom: 32,
+  },
+  empty: {
+    color: '#666',
+    fontSize: 12,
   },
   title: {
     fontSize: 20,
