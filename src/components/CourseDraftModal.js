@@ -96,7 +96,7 @@ export default function CourseDraftModal() {
     } catch (error) {
       Alert.alert(
         'Parcours',
-        "Impossible d'enregistrer le parcours (backend injoignable ?). Ton run est sauvegardé : tu pourras recréer le parcours depuis l'Historique."
+        "Impossible d'enregistrer le parcours (backend injoignable ?). Ton run est sauvegardé : tu pourras recréer le parcours depuis l'historique, dans Profil."
       );
     } finally {
       setSaving(false);

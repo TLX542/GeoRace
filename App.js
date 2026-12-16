@@ -9,7 +9,6 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { useAuthStore } from './src/stores/authStore';
 import { useFriendStore } from './src/stores/friendStore';
 import RunScreen from './src/screens/RunScreen';
-import HistoryScreen from './src/screens/HistoryScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 import ProfileScreen from './src/screens/ProfileScreen';
 import FriendsScreen from './src/screens/FriendsScreen';
@@ -20,8 +19,6 @@ import CourseDraftModal from './src/components/CourseDraftModal';
 const Tab = createBottomTabNavigator();
 
 const TAB_ICONS = {
-  Run: 'play',
-  Historique: 'time',
   Amis: 'people',
   Classement: 'trophy',
   Profil: 'person',
@@ -75,6 +72,7 @@ export default function App() {
       <NavigationContainer>
         <StatusBar style="dark" />
         <Tab.Navigator
+          initialRouteName="Run"
           screenOptions={({ route }) => ({
             headerShown: true,
             tabBarActiveTintColor: '#111',
@@ -85,14 +83,25 @@ export default function App() {
             },
           })}
         >
-          <Tab.Screen name="Run" component={RunScreen} />
-          <Tab.Screen name="Historique" component={HistoryScreen} />
           <Tab.Screen
             name="Amis"
             component={FriendsScreen}
             options={{ tabBarBadge: incomingCount > 0 ? incomingCount : undefined }}
           />
           <Tab.Screen name="Classement" component={LeaderboardScreen} />
+          {/* Main action, in the middle of the bar */}
+          <Tab.Screen
+            name="Run"
+            component={RunScreen}
+            options={{
+              tabBarLabel: () => null,
+              tabBarIcon: ({ focused }) => (
+                <View style={[styles.runButton, focused && styles.runButtonFocused]}>
+                  <Ionicons name="play" size={26} color="#fff" />
+                </View>
+              ),
+            }}
+          />
           <Tab.Screen name="Profil" component={ProfileScreen} />
           <Tab.Screen name="Settings" component={SettingsScreen} />
         </Tab.Navigator>
@@ -109,6 +118,17 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
+  runButton: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#555',
+  },
+  runButtonFocused: {
+    backgroundColor: '#1DB954',
+  },
   center: {
     flex: 1,
     alignItems: 'center',
