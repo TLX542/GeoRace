@@ -823,6 +823,57 @@ test('amis: offline keeps the lists, logout resets them', async () => {
   assert.equal(friends.getState().results.length, 0);
 });
 
+// ---- notifications (a friend beat your ghost) ----
+const notifs = []; // newest first, like the server
+let seenUntil = null;
+Object.assign(api, {
+  getNotifications: async () => {
+    if (!server.up) throw netErr();
+    const list = notifs.map((n) => ({ ...n, unread: !seenUntil || n.createdAt > seenUntil }));
+    return { notifications: list, unread: list.filter((n) => n.unread).length };
+  },
+  markNotificationsSeen: async (until) => {
+    if (!server.up) throw netErr();
+    seenUntil = until;
+  },
+});
+const beaten = (id, createdAt) => ({
+  id, type: 'ghost_beaten', createdAt, user: { id: 'u-carl', username: 'carl' },
+  course: { id: 'c-1', name: 'Boucle' }, durationMs: 92000, ghostMs: 105000,
+});
+
+test('notifications: loaded with the unread count, read up to the newest shown', async () => {
+  notifs.push(beaten('r-1', '2026-12-16T10:00:00.000Z'));
+  await friends.getState().loadNotifications();
+  assert.equal(friends.getState().unreadNotifications, 1);
+  await friends.getState().markNotificationsSeen();
+  assert.equal(seenUntil, '2026-12-16T10:00:00.000Z');
+  assert.equal(friends.getState().unreadNotifications, 0);
+  assert.equal(friends.getState().notifications[0].unread, true); // still highlighted on screen
+  // a new one arrives: only it is unread
+  notifs.unshift(beaten('r-2', '2026-12-16T11:00:00.000Z'));
+  await friends.getState().loadNotifications();
+  assert.deepEqual(friends.getState().notifications.map((n) => n.unread), [true, false]);
+  assert.equal(friends.getState().unreadNotifications, 1);
+});
+
+test('notifications: offline keeps them unread, nothing to mark when all read', async () => {
+  server.up = false;
+  await friends.getState().loadNotifications();
+  await friends.getState().markNotificationsSeen();
+  assert.equal(friends.getState().unreadNotifications, 1);
+  assert.equal(seenUntil, '2026-12-16T10:00:00.000Z');
+  server.up = true;
+  await friends.getState().markNotificationsSeen();
+  assert.equal(seenUntil, '2026-12-16T11:00:00.000Z');
+  seenUntil = 'unchanged';
+  await friends.getState().markNotificationsSeen();
+  assert.equal(seenUntil, 'unchanged');
+  friends.getState().reset();
+  assert.equal(friends.getState().notifications.length, 0);
+  assert.equal(friends.getState().unreadNotifications, 0);
+});
+
 (async () => {
   let failed = 0;
   for (const [name, fn] of tests) {

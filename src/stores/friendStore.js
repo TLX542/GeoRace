@@ -1,11 +1,12 @@
 import { create } from 'zustand';
 import { api } from '../services/api';
 
-const EMPTY = { friends: [], incoming: [], outgoing: [], results: [] };
+const EMPTY = { friends: [], incoming: [], outgoing: [], results: [], notifications: [], unreadNotifications: 0 };
 
 /**
  * Friends of the logged-in user, the requests they received (incoming) and
- * sent (outgoing), and the last player search. Online only: nothing is cached.
+ * sent (outgoing), the last player search, and the notifications (a friend
+ * beat the user's ghost). Online only: nothing is cached.
  */
 export const useFriendStore = create((set, get) => ({
   ...EMPTY,
@@ -21,6 +22,31 @@ export const useFriendStore = create((set, get) => ({
       // Offline: keep the lists we already have
       console.warn('[GeoRace] amis indisponibles:', error.message);
       set({ loading: false });
+    }
+  },
+
+  async loadNotifications() {
+    try {
+      const { notifications, unread } = await api.getNotifications();
+      set({ notifications, unreadNotifications: unread });
+    } catch (error) {
+      console.warn('[GeoRace] notifications indisponibles:', error.message);
+    }
+  },
+
+  /**
+   * Marks the loaded notifications as read on the server (up to the newest one,
+   * so one that arrives meanwhile stays unread). They keep their `unread` flag
+   * here, to stand out until the next load.
+   */
+  async markNotificationsSeen() {
+    const { notifications, unreadNotifications } = get();
+    if (unreadNotifications === 0) return;
+    try {
+      await api.markNotificationsSeen(notifications[0].createdAt);
+      set({ unreadNotifications: 0 });
+    } catch (error) {
+      console.warn('[GeoRace] notifications non marquées comme lues:', error.message);
     }
   },
 

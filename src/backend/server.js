@@ -665,6 +665,57 @@ app.get('/courses/:id/leaderboard', requireAuth, async (req, res, next) => {
   }
 });
 
+// Notifications of the logged-in user, newest first (30 max). One kind for now:
+//   ghost_beaten: another player beat the user's ghost (the recording of one
+//   of their courses) with a race that counts in the leaderboards.
+// created_at is cut to the millisecond so the date sent back to /seen matches.
+app.get('/notifications', requireAuth, async (req, res, next) => {
+  try {
+    const result = await query(
+      `SELECT r.id AS run_id, r.duration_ms, date_trunc('milliseconds', r.created_at) AS created_at,
+              u.id AS user_id, u.username, c.id AS course_id, c.name AS course_name, c.duration_ms AS ghost_ms,
+              date_trunc('milliseconds', r.created_at) > me.notifications_seen_at AS unread
+       FROM courses c
+       JOIN users me ON me.id = c.user_id
+       JOIN runs r ON r.course_id = c.id
+       JOIN users u ON u.id = r.user_id
+       WHERE c.user_id = $1 AND r.user_id <> $1 AND r.duration_ms < c.duration_ms AND ${VALID_RACE}
+       ORDER BY r.created_at DESC
+       LIMIT 30`,
+      [req.userId]
+    );
+    const notifications = result.rows.map((n) => ({
+      id: n.run_id,
+      type: 'ghost_beaten',
+      createdAt: n.created_at,
+      unread: n.unread,
+      user: { id: n.user_id, username: n.username },
+      course: { id: n.course_id, name: n.course_name },
+      durationMs: n.duration_ms,
+      ghostMs: n.ghost_ms,
+    }));
+    return res.json({ notifications, unread: notifications.filter((n) => n.unread).length });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// Marks the notifications up to `until` (createdAt of the newest one shown) as
+// read. Without `until`: everything up to now.
+app.post('/notifications/seen', requireAuth, async (req, res, next) => {
+  try {
+    const until = req.body?.until ? new Date(req.body.until) : new Date();
+    if (Number.isNaN(until.getTime())) return res.status(400).json({ error: 'until must be a valid date' });
+    await query(
+      'UPDATE users SET notifications_seen_at = GREATEST(notifications_seen_at, $2) WHERE id = $1',
+      [req.userId, until]
+    );
+    return res.status(204).send();
+  } catch (error) {
+    return next(error);
+  }
+});
+
 app.use((error, _req, res, _next) => {
   console.error(error);
   return res.status(500).json({ error: 'Internal server error' });

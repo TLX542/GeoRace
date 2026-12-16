@@ -10,12 +10,19 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
+import { api } from '../services/api';
+import { selectCourseToRace } from '../services/raceCourse';
 import { useAuthStore } from '../stores/authStore';
+import { useCourseStore } from '../stores/courseStore';
 import { useFriendStore } from '../stores/friendStore';
 import FriendProfileModal from '../components/FriendProfileModal';
 import { formatFriendCode } from '../utils/friendCode';
+import { formatDuration } from '../utils/time';
+
+// Latest notifications shown in "Activité"
+const MAX_ACTIVITY = 5;
 
 const ERRORS = {
   'User not found': 'Joueur introuvable.',
@@ -31,13 +38,17 @@ function showError(error) {
 }
 
 /**
- * Friends page: share your friend code, search players by username or friend
- * code, answer received requests, cancel sent ones and manage the friends list.
+ * Friends page: activity (friends who beat your ghost, with a revenge button),
+ * share your friend code, search players by username or friend code, answer
+ * received requests, cancel sent ones and manage the friends list.
  */
 export default function FriendsScreen() {
+  const navigation = useNavigation();
   const friendCode = useAuthStore((s) => s.user?.friendCode);
-  const { friends, incoming, outgoing, results, loading, searching } = useFriendStore();
+  const { friends, incoming, outgoing, results, loading, searching, notifications } = useFriendStore();
   const loadFriends = useFriendStore((s) => s.loadFriends);
+  const loadNotifications = useFriendStore((s) => s.loadNotifications);
+  const markNotificationsSeen = useFriendStore((s) => s.markNotificationsSeen);
   const search = useFriendStore((s) => s.search);
   const sendRequest = useFriendStore((s) => s.sendRequest);
   const accept = useFriendStore((s) => s.accept);
@@ -45,10 +56,12 @@ export default function FriendsScreen() {
   const [query, setQuery] = useState('');
   const [openFriend, setOpenFriend] = useState(null);
 
+  // Opening the tab shows the notifications, so they are read
   useFocusEffect(
     useCallback(() => {
       loadFriends();
-    }, [loadFriends])
+      loadNotifications().then(markNotificationsSeen);
+    }, [loadFriends, loadNotifications, markNotificationsSeen])
   );
 
   // Search as you type, 300 ms after the last key
@@ -85,6 +98,16 @@ export default function FriendsScreen() {
     }
   };
 
+  // Race your own course again: it is in "Mes parcours", or fetched if not loaded
+  const revenge = async (course) => {
+    try {
+      const full = useCourseStore.getState().getCourse(course.id) || (await api.getCourse(course.id)).course;
+      if (selectCourseToRace(full)) navigation.navigate('Run');
+    } catch (error) {
+      Alert.alert('Revanche', error.status ? "Ce parcours n'existe plus." : 'Serveur injoignable, réessaie plus tard.');
+    }
+  };
+
   const shareCode = () => {
     Share.share({ message: `Ajoute-moi sur GeoRace ! Mon code ami : ${formatFriendCode(friendCode)}` });
   };
@@ -94,6 +117,27 @@ export default function FriendsScreen() {
   return (
     <View style={styles.container}>
       <ScrollView style={styles.container} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        {notifications.length > 0 ? (
+          <>
+            <Text style={[styles.section, styles.firstSection]}>Activité</Text>
+            {notifications.slice(0, MAX_ACTIVITY).map((n) => (
+              <View key={n.id} style={[styles.row, n.unread && styles.rowUnread]}>
+                <View style={styles.avatar}>
+                  <Text style={styles.avatarText}>{n.user.username.charAt(0).toUpperCase()}</Text>
+                </View>
+                <View style={styles.rowText}>
+                  <Text style={styles.name} numberOfLines={2}>{n.user.username} a battu ton fantôme</Text>
+                  <Text style={styles.subtitle} numberOfLines={2}>
+                    « {n.course.name} » · {formatDuration(n.durationMs)} contre {formatDuration(n.ghostMs)} ·{' '}
+                    {new Date(n.createdAt).toLocaleDateString()}
+                  </Text>
+                </View>
+                <SmallButton label="Revanche" onPress={() => revenge(n.course)} />
+              </View>
+            ))}
+          </>
+        ) : null}
+
         {friendCode ? (
           <View style={styles.codeCard}>
             <View style={styles.rowText}>
@@ -243,6 +287,14 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#333',
   },
+  firstSection: {
+    marginTop: 0,
+  },
+  rowUnread: {
+    borderWidth: 1,
+    borderColor: '#1DB954',
+  },
+
   empty: {
     color: '#999',
     fontSize: 14,
