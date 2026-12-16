@@ -14,6 +14,16 @@ function formatDelta(ms) {
   return `${sign}${minutes}:${seconds.toString().padStart(2, '0')}`;
 }
 
+/** "Tu as battu ami_test !", "ami_test a été plus rapide", "Perdu contre ami_test"... */
+function opponentTitle(opponent, lost, beatGhost) {
+  if (opponent.self) {
+    if (lost) return 'Perdu contre ton propre fantôme';
+    return beatGhost ? 'Tu as battu ton propre fantôme !' : 'Ton fantôme a été plus rapide';
+  }
+  if (lost) return `Perdu contre ${opponent.username}`;
+  return beatGhost ? `🏆 Tu as battu ${opponent.username} !` : `${opponent.username} a été plus rapide`;
+}
+
 /**
  * Full-screen modal shown when all race checkpoints have been crossed.
  *
@@ -22,7 +32,8 @@ function formatDelta(ms) {
  *   results   – {
  *                 totalTimeMs, totalGhostTimeMs, totalDeltaMs,
  *                 totalDistanceM, avgPace,
- *                 checkpoints: [{ index, playerTimeMs, ghostTimeMs, deltaMs }]
+ *                 checkpoints: [{ index, playerTimeMs, ghostTimeMs, deltaMs }],
+ *                 opponent?: { username, courseName, self } (course creator raced)
  *               }
  *   onDismiss – () => void
  */
@@ -41,6 +52,9 @@ export default function ResultsModal({ visible, results, onDismiss }) {
   const beatGhost = totalDeltaMs < 0;
   // Race lost: the runner stayed too far from the path (see services/offRoute)
   const lost = !!results.lost;
+  // Course creator whose ghost was raced (courses only)
+  const opponent = results.opponent;
+  const ghostName = opponent && !opponent.self ? opponent.username : null;
 
   return (
     <Modal visible={visible} animationType="slide" transparent={false} onRequestClose={onDismiss}>
@@ -48,6 +62,17 @@ export default function ResultsModal({ visible, results, onDismiss }) {
         <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
           {/* Header */}
           <Text style={styles.header}>{lost ? '💀 Perdu !' : '🏁 Race Complete!'}</Text>
+
+          {opponent ? (
+            <View style={styles.opponent}>
+              <Text style={[styles.opponentTitle, !lost && (beatGhost ? styles.ahead : styles.behind)]}>
+                {opponentTitle(opponent, lost, beatGhost)}
+              </Text>
+              <Text style={styles.opponentText}>
+                Parcours « {opponent.courseName} » créé par {opponent.self ? 'toi' : opponent.username}
+              </Text>
+            </View>
+          ) : null}
 
           {lost ? (
             <View style={styles.invalid}>
@@ -77,7 +102,7 @@ export default function ResultsModal({ visible, results, onDismiss }) {
             </View>
             {!lost ? (
               <View style={styles.card}>
-                <Text style={styles.cardLabel}>Ghost time</Text>
+                <Text style={styles.cardLabel}>{ghostName ? `Temps de ${ghostName}` : 'Ghost time'}</Text>
                 <Text style={styles.cardValue}>{formatDuration(totalGhostTimeMs)}</Text>
               </View>
             ) : null}
@@ -86,7 +111,7 @@ export default function ResultsModal({ visible, results, onDismiss }) {
           <View style={styles.cardRow}>
             {!lost ? (
               <View style={styles.card}>
-                <Text style={styles.cardLabel}>vs Ghost</Text>
+                <Text style={styles.cardLabel}>{ghostName ? `vs ${ghostName}` : 'vs Ghost'}</Text>
                 <Text style={[styles.cardValue, beatGhost ? styles.ahead : styles.behind]}>
                   {formatDelta(totalDeltaMs)}
                 </Text>
@@ -116,7 +141,9 @@ export default function ResultsModal({ visible, results, onDismiss }) {
               <View style={[styles.tableRow, styles.tableHeader]}>
                 <Text style={[styles.tableCell, styles.tableHeaderText]}>#</Text>
                 <Text style={[styles.tableCell, styles.tableHeaderText]}>You</Text>
-                <Text style={[styles.tableCell, styles.tableHeaderText]}>Ghost</Text>
+                <Text style={[styles.tableCell, styles.tableHeaderText]} numberOfLines={1}>
+                  {ghostName || 'Ghost'}
+                </Text>
                 <Text style={[styles.tableCell, styles.tableHeaderText]}>Delta</Text>
               </View>
               {checkpoints.map((cp) => {
@@ -146,6 +173,22 @@ export default function ResultsModal({ visible, results, onDismiss }) {
 }
 
 const styles = StyleSheet.create({
+  opponent: {
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  opponentTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: '#111',
+    textAlign: 'center',
+  },
+  opponentText: {
+    fontSize: 14,
+    color: '#666',
+    marginTop: 4,
+    textAlign: 'center',
+  },
   invalid: {
     backgroundColor: '#FDEDEC',
     borderRadius: 12,

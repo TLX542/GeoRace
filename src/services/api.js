@@ -79,7 +79,21 @@ export const api = {
   postCourse: (body) =>
     request('/courses', { method: 'POST', body: JSON.stringify(body) }),
   getCourses: () => request('/courses'),
+  getCourse: (id) => request(`/courses/${id}`),
+  getLeaderboards: () => request('/leaderboards'),
+  getCourseLeaderboard: (id, scope = 'all') => request(`/courses/${id}/leaderboard?scope=${scope}`),
   deleteCourse: (id) => request(`/courses/${id}`, { method: 'DELETE' }),
+  searchUsers: (q) => request(`/users/search?q=${encodeURIComponent(q)}`),
+  getFriends: () => request('/friends'),
+  getFriend: (userId) => request(`/friends/${userId}`),
+  sendFriendRequest: (username) =>
+    request('/friends/requests', { method: 'POST', body: JSON.stringify({ username }) }),
+  acceptFriendRequest: (userId) =>
+    request(`/friends/requests/${userId}/accept`, { method: 'POST' }),
+  removeFriend: (userId) => request(`/friends/${userId}`, { method: 'DELETE' }),
+  getNotifications: () => request('/notifications'),
+  markNotificationsSeen: (until) =>
+    request('/notifications/seen', { method: 'POST', body: JSON.stringify({ until }) }),
 };
 
 export default { api, setAuthToken, clearAuthToken };

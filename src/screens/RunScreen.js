@@ -53,6 +53,7 @@ export default function RunScreen() {
   const courseCheckpoints = useRunStore((s) => s.courseCheckpoints);
   const dropCourseCheckpoint = useRunStore((s) => s.dropCourseCheckpoint);
   const courses = useCourseStore((s) => s.courses);
+  const friendCourses = useCourseStore((s) => s.friendCourses);
   const loadCourses = useCourseStore((s) => s.loadCourses);
   const recoverableRun = useRunStore((s) => s.recoverableRun);
   const resumeRecoveredRun = useRunStore((s) => s.resumeRecoveredRun);
@@ -151,7 +152,7 @@ export default function RunScreen() {
       if (!cancelled) setPreviewGhost(null);
       if (!cancelled) setPreviewCoord(null);
       if (ghostMode.startsWith('course:')) {
-        const course = courses.find((c) => `course:${c.id}` === ghostMode);
+        const course = [...courses, ...friendCourses].find((c) => `course:${c.id}` === ghostMode);
         if (!cancelled) setPreviewGhost(course ? buildGhostFromRun(course) : null);
         if (wasRefreshing) setRefreshPreview(false);
         return;
@@ -213,7 +214,7 @@ export default function RunScreen() {
     };
     // mockEnabled: rebuild the preview (e.g. test route "départ ici") from the
     // simulated position when the dev joystick is toggled
-  }, [ghostMode, lastRun, isRunning, mockEnabled, courses]);
+  }, [ghostMode, lastRun, isRunning, mockEnabled, courses, friendCourses]);
 
   useEffect(() => {
     if (!__DEV__) return undefined;

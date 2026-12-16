@@ -1,27 +1,56 @@
-import React from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useCallback } from 'react';
+import { Alert, FlatList, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { useAuthStore } from '../stores/authStore';
 import { useRunStore } from '../stores/runStore';
+import { formatFriendCode } from '../utils/friendCode';
+import { formatDuration } from '../utils/time';
 
 /**
- * Profile page: shows the signed-in user's account info and run stats.
+ * Profile page: the signed-in user's account info, run stats and run history.
  * Links back to Settings (logout) via the tab bar.
  */
 export default function ProfileScreen() {
   const user = useAuthStore((s) => s.user);
   const runs = useRunStore((s) => s.runs);
+  const reloadRuns = useRunStore((s) => s.reloadRuns);
+  const openCourseDraft = useRunStore((s) => s.openCourseDraft);
 
   const totalDistanceM = runs.reduce((sum, r) => sum + (r.distanceM || 0), 0);
   const totalRuns = runs.length;
 
-  return (
-    <View style={styles.container}>
+  // Also sends the offline queue, like the old History tab did.
+  useFocusEffect(
+    useCallback(() => {
+      reloadRuns();
+    }, [reloadRuns])
+  );
+
+  const handlePress = (run) => {
+    if (!run.points || run.points.length < 2) {
+      Alert.alert('Run', "Ce run n'a pas assez de points GPS pour en faire un parcours.");
+      return;
+    }
+    Alert.alert('Run', 'Créer un parcours à partir de ce run ?', [
+      { text: 'Annuler', style: 'cancel' },
+      { text: 'Créer un parcours', onPress: () => openCourseDraft(run) },
+    ]);
+  };
+
+  const header = (
+    <View style={styles.header}>
       <View style={styles.card}>
         <Text style={styles.title}>Profil</Text>
         {user ? (
           <>
             <Text style={styles.fieldLabel}>Nom d'utilisateur</Text>
             <Text style={styles.fieldValue}>{user.username}</Text>
+            {user.friendCode ? (
+              <>
+                <Text style={styles.fieldLabel}>Code ami</Text>
+                <Text style={styles.fieldValue} selectable>{formatFriendCode(user.friendCode)}</Text>
+              </>
+            ) : null}
             <Text style={styles.fieldLabel}>E-mail</Text>
             <Text style={styles.fieldValue}>{user.email}</Text>
             <Text style={styles.fieldLabel}>Membre depuis</Text>
@@ -48,11 +77,30 @@ export default function ProfileScreen() {
             <Text style={styles.statLabel}>Distance totale</Text>
           </View>
         </View>
-        {totalRuns === 0 && (
-          <Text style={styles.empty}>Aucune course enregistrée pour l'instant.</Text>
-        )}
       </View>
+
+      <Text style={styles.sectionTitle}>Historique</Text>
     </View>
+  );
+
+  return (
+    <FlatList
+      style={styles.container}
+      data={runs}
+      keyExtractor={(item) => item.id}
+      contentContainerStyle={styles.list}
+      ListHeaderComponent={header}
+      ListEmptyComponent={<Text style={styles.empty}>Aucune course enregistrée pour l'instant.</Text>}
+      renderItem={({ item }) => (
+        <TouchableOpacity style={styles.runCard} activeOpacity={0.8} onPress={() => handlePress(item)}>
+          <Text style={styles.runTitle}>Run {new Date(item.startedAt).toLocaleString()}</Text>
+          <Text style={styles.runMeta}>
+            {(item.distanceM / 1000).toFixed(2)} km · {formatDuration(item.durationMs)}
+          </Text>
+          {item.pending ? <Text style={styles.pending}>En attente d'envoi</Text> : null}
+        </TouchableOpacity>
+      )}
+    />
   );
 }
 
@@ -60,9 +108,15 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#fff',
+  },
+  list: {
     paddingHorizontal: 20,
     paddingTop: 24,
+    paddingBottom: 24,
+  },
+  header: {
     gap: 16,
+    marginBottom: 10,
   },
   card: {
     backgroundColor: '#F6F6F6',
@@ -74,6 +128,12 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: '#111',
     marginBottom: 14,
+  },
+  sectionTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: '#111',
+    marginTop: 4,
   },
   fieldLabel: {
     fontSize: 13,
@@ -116,5 +176,23 @@ const styles = StyleSheet.create({
     fontSize: 14,
     marginTop: 10,
     textAlign: 'center',
+  },
+  runCard: {
+    backgroundColor: '#F6F6F6',
+    padding: 14,
+    borderRadius: 10,
+    marginBottom: 10,
+  },
+  runTitle: {
+    fontWeight: '600',
+    marginBottom: 4,
+  },
+  runMeta: {
+    color: '#444',
+  },
+  pending: {
+    color: '#B26A00',
+    marginTop: 4,
+    fontSize: 12,
   },
 });
