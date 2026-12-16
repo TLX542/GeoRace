@@ -78,7 +78,7 @@ export default function SettingsScreen() {
       <View style={styles.column}>
         {courses.length === 0 ? (
           <Text style={styles.empty}>
-            Aucun parcours. Crée-en un avec « Créer un parcours » sur l'écran Run, ou depuis un run de l'Historique.
+            Aucun parcours. Crée-en un avec « Créer un parcours » sur l'écran Run, ou depuis un run de l'historique (Profil).
           </Text>
         ) : null}
         {courses.map((course) => {
