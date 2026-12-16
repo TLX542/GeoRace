@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, AppState, StyleSheet, View } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { StatusBar } from 'expo-status-bar';
@@ -30,12 +30,24 @@ export default function App() {
   const initialize = useAuthStore((s) => s.initialize);
   const loadMe = useAuthStore((s) => s.loadMe);
   const [ready, setReady] = useState(false);
-  const incomingCount = useFriendStore((s) => s.incoming.length);
+  const friendsBadge = useFriendStore((s) => s.incoming.length + s.unreadNotifications);
 
-  // Friend requests feed the tab badge; another account must not see them.
+  // Friend requests and notifications (a friend beat your ghost) feed the tab
+  // badge; another account must not see them. Reloaded when the app comes back
+  // to the foreground, since that is when a friend may have raced meanwhile.
   useEffect(() => {
-    if (user?.id) useFriendStore.getState().loadFriends();
-    else useFriendStore.getState().reset();
+    const friends = useFriendStore.getState();
+    if (!user?.id) {
+      friends.reset();
+      return undefined;
+    }
+    const load = () => {
+      friends.loadFriends();
+      friends.loadNotifications();
+    };
+    load();
+    const sub = AppState.addEventListener('change', (state) => state === 'active' && load());
+    return () => sub.remove();
   }, [user?.id]);
 
   // Restore any persisted session, then recover the profile from the JWT so
@@ -86,7 +98,7 @@ export default function App() {
           <Tab.Screen
             name="Amis"
             component={FriendsScreen}
-            options={{ tabBarBadge: incomingCount > 0 ? incomingCount : undefined }}
+            options={{ tabBarBadge: friendsBadge > 0 ? friendsBadge : undefined }}
           />
           <Tab.Screen name="Classement" component={LeaderboardScreen} />
           {/* Main action, in the middle of the bar */}

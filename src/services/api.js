@@ -91,6 +91,9 @@ export const api = {
   acceptFriendRequest: (userId) =>
     request(`/friends/requests/${userId}/accept`, { method: 'POST' }),
   removeFriend: (userId) => request(`/friends/${userId}`, { method: 'DELETE' }),
+  getNotifications: () => request('/notifications'),
+  markNotificationsSeen: (until) =>
+    request('/notifications/seen', { method: 'POST', body: JSON.stringify({ until }) }),
 };
 
 export default { api, setAuthToken, clearAuthToken };

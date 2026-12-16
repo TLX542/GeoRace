@@ -105,3 +105,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS users_friend_code_idx ON users (friend_code);
 -- Leaderboards: best times per course
 CREATE INDEX IF NOT EXISTS runs_course_id_duration_ms_idx
   ON runs (course_id, duration_ms) WHERE course_id IS NOT NULL;
+
+-- Notifications (e.g. "a friend beat your ghost") are computed from the runs;
+-- the ones created after this date are unread.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS notifications_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
