@@ -1,3 +1,4 @@
+import { colors as C } from '../theme';
 import React from 'react';
 import { Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { formatDuration } from '../utils/time';
@@ -7,6 +8,8 @@ import { formatDuration } from '../utils/time';
  */
 function formatDelta(ms) {
   if (ms == null) return '--:--';
+  if (ms === 0) return '0:00';
+  if (Math.abs(ms) < 1000) return (ms < 0 ? '−' : '+') + Math.abs(ms) + ' ms';
   const sign = ms >= 0 ? '+' : '-';
   const totalSeconds = Math.floor(Math.abs(ms) / 1000);
   const minutes = Math.floor(totalSeconds / 60);
@@ -56,14 +59,19 @@ export default function ResultsModal({ visible, results, onDismiss }) {
   const opponent = results.opponent;
   const ghostName = opponent && !opponent.self ? opponent.username : null;
 
+  const invalid = results.offRoute?.valid === false;
+  const verdict = lost ? 'Hors parcours' : invalid ? 'Course non validée'
+    : totalDeltaMs === 0 ? 'Égalité' : beatGhost ? 'Victoire !' : 'Défaite';
+  const deltaStyle = totalDeltaMs === 0 ? styles.tie : beatGhost ? styles.ahead : styles.behind;
+
   return (
     <Modal visible={visible} animationType="slide" transparent={false} onRequestClose={onDismiss}>
       <View style={styles.root}>
         <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
           {/* Header */}
-          <Text style={styles.header}>{lost ? '💀 Perdu !' : '🏁 Race Complete!'}</Text>
+          <Text style={styles.header}>{verdict}</Text>
 
-          {opponent ? (
+          {opponent && (lost || (totalDeltaMs !== 0 && results.offRoute?.valid !== false)) ? (
             <View style={styles.opponent}>
               <Text style={[styles.opponentTitle, !lost && (beatGhost ? styles.ahead : styles.behind)]}>
                 {opponentTitle(opponent, lost, beatGhost)}
@@ -97,12 +105,12 @@ export default function ResultsModal({ visible, results, onDismiss }) {
           {/* Summary cards */}
           <View style={styles.cardRow}>
             <View style={styles.card}>
-              <Text style={styles.cardLabel}>Your time</Text>
+              <Text style={styles.cardLabel}>Ton temps</Text>
               <Text style={styles.cardValue}>{formatDuration(totalTimeMs)}</Text>
             </View>
             {!lost ? (
               <View style={styles.card}>
-                <Text style={styles.cardLabel}>{ghostName ? `Temps de ${ghostName}` : 'Ghost time'}</Text>
+                <Text style={styles.cardLabel}>{ghostName ? `Temps de ${ghostName}` : 'Temps du ghost'}</Text>
                 <Text style={styles.cardValue}>{formatDuration(totalGhostTimeMs)}</Text>
               </View>
             ) : null}
@@ -112,16 +120,16 @@ export default function ResultsModal({ visible, results, onDismiss }) {
             {!lost ? (
               <View style={styles.card}>
                 <Text style={styles.cardLabel}>{ghostName ? `vs ${ghostName}` : 'vs Ghost'}</Text>
-                <Text style={[styles.cardValue, beatGhost ? styles.ahead : styles.behind]}>
+                <Text style={[styles.cardValue, deltaStyle]}>
                   {formatDelta(totalDeltaMs)}
                 </Text>
-                <Text style={[styles.cardCaption, beatGhost ? styles.ahead : styles.behind]}>
-                  {beatGhost ? 'Beat ghost 🎉' : 'Ghost was faster'}
+                <Text style={[styles.cardCaption, deltaStyle]}>
+                  {totalDeltaMs === 0 ? 'Égalité' : beatGhost ? 'En avance' : 'En retard'}
                 </Text>
               </View>
             ) : null}
             <View style={styles.card}>
-              <Text style={styles.cardLabel}>Avg pace</Text>
+              <Text style={styles.cardLabel}>Allure moyenne</Text>
               <Text style={styles.cardValue}>{avgPace} /km</Text>
             </View>
           </View>
@@ -136,15 +144,15 @@ export default function ResultsModal({ visible, results, onDismiss }) {
           {/* Per-checkpoint table */}
           {checkpoints && checkpoints.length > 0 ? (
             <View style={styles.table}>
-              <Text style={styles.tableTitle}>Checkpoint splits</Text>
+              <Text style={styles.tableTitle}>Temps de passage</Text>
               {/* Header row */}
               <View style={[styles.tableRow, styles.tableHeader]}>
                 <Text style={[styles.tableCell, styles.tableHeaderText]}>#</Text>
-                <Text style={[styles.tableCell, styles.tableHeaderText]}>You</Text>
+                <Text style={[styles.tableCell, styles.tableHeaderText]}>Toi</Text>
                 <Text style={[styles.tableCell, styles.tableHeaderText]} numberOfLines={1}>
                   {ghostName || 'Ghost'}
                 </Text>
-                <Text style={[styles.tableCell, styles.tableHeaderText]}>Delta</Text>
+                <Text style={[styles.tableCell, styles.tableHeaderText]}>Écart</Text>
               </View>
               {checkpoints.map((cp) => {
                 const cpAhead = cp.deltaMs < 0;
@@ -164,7 +172,7 @@ export default function ResultsModal({ visible, results, onDismiss }) {
 
           {/* Close button */}
           <TouchableOpacity style={styles.closeBtn} onPress={onDismiss}>
-            <Text style={styles.closeBtnText}>Close</Text>
+            <Text style={styles.closeBtnText}>Fermer</Text>
           </TouchableOpacity>
         </ScrollView>
       </View>
@@ -180,33 +188,33 @@ const styles = StyleSheet.create({
   opponentTitle: {
     fontSize: 20,
     fontWeight: '800',
-    color: '#111',
+    color: C.text,
     textAlign: 'center',
   },
   opponentText: {
     fontSize: 14,
-    color: '#666',
+    color: C.secondary,
     marginTop: 4,
     textAlign: 'center',
   },
   invalid: {
-    backgroundColor: '#FDEDEC',
-    borderRadius: 12,
+    backgroundColor: C.dangerSurface,
+    borderRadius: 16,
     padding: 12,
     marginBottom: 16,
   },
   invalidTitle: {
-    color: '#C0392B',
+    color: C.dangerText,
     fontWeight: '700',
     marginBottom: 4,
   },
   invalidText: {
-    color: '#7B241C',
+    color: C.secondary,
     fontSize: 13,
   },
   root: {
     flex: 1,
-    backgroundColor: '#0a0a1a',
+    backgroundColor: C.background,
   },
   scroll: {
     padding: 20,
@@ -214,9 +222,10 @@ const styles = StyleSheet.create({
     paddingBottom: 40,
   },
   header: {
-    fontSize: 26,
+    letterSpacing: -1,
+    fontSize: 32,
     fontWeight: '800',
-    color: '#4fc3f7',
+    color: C.accent,
     textAlign: 'center',
     marginBottom: 24,
   },
@@ -227,79 +236,80 @@ const styles = StyleSheet.create({
   },
   card: {
     flex: 1,
-    backgroundColor: '#1a237e22',
-    borderRadius: 12,
+    backgroundColor: C.surface,
+    borderRadius: 16,
     padding: 14,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#1a237e',
+    borderColor: C.border,
   },
   cardFull: {
     flex: 1,
   },
   cardLabel: {
     fontSize: 12,
-    color: '#81d4fa',
+    color: C.secondary,
     marginBottom: 4,
   },
   cardValue: {
     fontSize: 22,
     fontWeight: '700',
-    color: '#fff',
+    color: C.text,
   },
   cardCaption: {
     fontSize: 11,
     marginTop: 2,
   },
+  tie: { color: C.text },
   ahead: {
-    color: '#1DB954',
+    color: C.success,
   },
   behind: {
-    color: '#E74C3C',
+    color: C.dangerText,
   },
   table: {
     marginTop: 16,
-    borderRadius: 10,
+    borderRadius: 16,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: '#1a237e',
+    borderColor: C.border,
     marginBottom: 24,
   },
   tableTitle: {
-    color: '#4fc3f7',
+    color: C.accent,
     fontSize: 14,
     fontWeight: '700',
     padding: 10,
-    backgroundColor: '#1a237e44',
+    backgroundColor: C.surface,
   },
   tableRow: {
     flexDirection: 'row',
     borderTopWidth: 1,
-    borderTopColor: '#1e2a4a',
+    borderTopColor: C.border,
   },
   tableHeader: {
-    backgroundColor: '#1a237e55',
+    backgroundColor: C.selected,
   },
   tableHeaderText: {
-    color: '#4fc3f7',
+    color: C.accent,
     fontWeight: '700',
   },
   tableCell: {
     flex: 1,
     padding: 8,
     fontSize: 13,
-    color: '#fff',
+    color: C.text,
     textAlign: 'center',
   },
   closeBtn: {
-    backgroundColor: '#4fc3f7',
-    borderRadius: 12,
+    backgroundColor: C.accent,
+    borderRadius: 16,
     paddingVertical: 14,
     alignItems: 'center',
     marginTop: 8,
   },
   closeBtnText: {
-    color: '#0a0a1a',
+    color: C.background,
     fontSize: 16,
     fontWeight: '800',
   },

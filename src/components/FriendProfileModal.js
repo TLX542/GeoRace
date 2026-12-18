@@ -1,3 +1,4 @@
+import { colors as C } from '../theme';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
@@ -45,7 +46,7 @@ export default function FriendProfileModal({ friend, onClose }) {
         {/* Always visible: the page can be long (20 runs) */}
         <View style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
           <TouchableOpacity style={styles.back} onPress={onClose} hitSlop={12}>
-            <Ionicons name="chevron-back" size={26} color="#111" />
+            <Ionicons name="chevron-back" size={26} color={C.accent} />
             <Text style={styles.backText}>Amis</Text>
           </TouchableOpacity>
         </View>
@@ -61,7 +62,7 @@ export default function FriendProfileModal({ friend, onClose }) {
           </View>
 
           {error ? <Text style={styles.error}>{error}</Text> : null}
-          {!profile && !error ? <ActivityIndicator style={styles.spinner} color="#111" /> : null}
+          {!profile && !error ? <ActivityIndicator style={styles.spinner} color={C.accent} /> : null}
 
           {profile ? (
             <>
@@ -116,14 +117,14 @@ export default function FriendProfileModal({ friend, onClose }) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: C.background,
   },
   topBar: {
     paddingHorizontal: 12,
     paddingBottom: 8,
     borderBottomWidth: 1,
-    borderBottomColor: '#EEE',
-    backgroundColor: '#fff',
+    borderBottomColor: C.border,
+    backgroundColor: C.background,
   },
   back: {
     flexDirection: 'row',
@@ -133,7 +134,7 @@ const styles = StyleSheet.create({
   backText: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#111',
+    color: C.text,
   },
   content: {
     paddingHorizontal: 20,
@@ -148,31 +149,31 @@ const styles = StyleSheet.create({
     width: 72,
     height: 72,
     borderRadius: 36,
-    backgroundColor: '#1DB954',
+    backgroundColor: C.accent,
     alignItems: 'center',
     justifyContent: 'center',
   },
   avatarText: {
-    color: '#fff',
+    color: C.background,
     fontWeight: '800',
     fontSize: 32,
   },
   name: {
     fontSize: 24,
     fontWeight: '800',
-    color: '#111',
+    color: C.text,
     marginTop: 10,
   },
   subtitle: {
     fontSize: 13,
-    color: '#666',
+    color: C.secondary,
     marginTop: 4,
   },
   spinner: {
     marginVertical: 16,
   },
   error: {
-    color: '#E74C3C',
+    color: C.dangerText,
     textAlign: 'center',
   },
   statRow: {
@@ -181,36 +182,36 @@ const styles = StyleSheet.create({
   },
   stat: {
     flex: 1,
-    backgroundColor: '#F6F6F6',
-    borderRadius: 10,
+    backgroundColor: C.surface,
+    borderRadius: 16,
     padding: 12,
     alignItems: 'center',
   },
   statValue: {
     fontSize: 20,
     fontWeight: '800',
-    color: '#1DB954',
+    color: C.accent,
   },
   statLabel: {
     fontSize: 12,
-    color: '#666',
+    color: C.secondary,
     marginTop: 4,
   },
   section: {
     marginTop: 16,
     fontWeight: '600',
-    color: '#333',
+    color: C.text,
   },
   empty: {
-    color: '#999',
+    color: C.muted,
     fontSize: 14,
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: '#F6F6F6',
-    borderRadius: 12,
+    backgroundColor: C.surface,
+    borderRadius: 16,
     padding: 12,
   },
   rowText: {
@@ -219,21 +220,21 @@ const styles = StyleSheet.create({
   rowTitle: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#111',
+    color: C.text,
   },
   rowSubtitle: {
     fontSize: 12,
-    color: '#666',
+    color: C.secondary,
     marginTop: 2,
   },
   button: {
-    backgroundColor: '#1DB954',
+    backgroundColor: C.accent,
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 8,
   },
   buttonText: {
-    color: '#fff',
+    color: C.background,
     fontWeight: '700',
     fontSize: 13,
   },

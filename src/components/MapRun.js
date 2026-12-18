@@ -1,3 +1,4 @@
+import { colors as C, mapStyle } from '../theme';
 import React, { useEffect, useRef } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import MapView, { Polyline, Marker } from 'react-native-maps';
@@ -90,7 +91,7 @@ export default function MapRun({
 
   return (
     <View style={styles.container}>
-      <MapView
+      <MapView userInterfaceStyle="dark" customMapStyle={mapStyle}
         ref={mapRef}
         style={styles.map}
         showsUserLocation={!simulatedPosition}
@@ -120,7 +121,7 @@ export default function MapRun({
           <Polyline
             key={`ghost-path-${ghostPoints.length}-${ghostPoints[0]?.lat},${ghostPoints[0]?.lng}`}
             coordinates={ghostPoints.map((p) => ({ latitude: p.lat, longitude: p.lng }))}
-            strokeColor="#4A90E2"
+            strokeColor={C.accent}
             strokeWidth={4}
             lineDashPattern={[8, 6]}
           />
@@ -129,13 +130,13 @@ export default function MapRun({
           <Marker
             coordinate={{ latitude: ghostPosition.lat, longitude: ghostPosition.lng }}
             title="Ghost"
-            pinColor="#4A90E2"
+            pinColor={C.accent}
           />
         ) : null}
         {trailPoints?.length > 1 ? (
           <Polyline
             coordinates={trailPoints.map((p) => ({ latitude: p.lat, longitude: p.lng }))}
-            strokeColor="#E74C3C"
+            strokeColor={C.text}
             strokeWidth={4}
           />
         ) : null}
@@ -143,7 +144,7 @@ export default function MapRun({
           <Marker
             key={`${idx}-${cp.reached ? 'reached' : 'pending'}`}
             coordinate={{ latitude: cp.lat, longitude: cp.lng }}
-            pinColor={cp.reached ? '#1DB954' : '#E74C3C'}
+            pinColor={cp.reached ? C.success : C.warning}
             title={`Checkpoint ${idx + 1}`}
           />
         ))}
@@ -159,6 +160,7 @@ export default function MapRun({
       </MapView>
       <TouchableOpacity
         style={[styles.recenterButton, following && styles.recenterActive]}
+        accessibilityLabel={following ? 'Désactiver le suivi' : 'Recentrer la carte'}
         onPress={toggleFollowing}
       >
         <Text style={[styles.recenterIcon, following && styles.recenterIconActive]}>⊙</Text>
@@ -182,7 +184,7 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: C.surface,
     alignItems: 'center',
     justifyContent: 'center',
     shadowColor: '#000',
@@ -193,21 +195,21 @@ const styles = StyleSheet.create({
   },
   recenterIcon: {
     fontSize: 18,
-    color: '#333',
+    color: C.text,
   },
   // Following on
   recenterActive: {
-    backgroundColor: '#4A90E2',
+    backgroundColor: C.accent,
   },
   recenterIconActive: {
-    color: '#FFFFFF',
+    color: C.background,
   },
   simulatedDot: {
     width: 18,
     height: 18,
     borderRadius: 9,
-    backgroundColor: '#8E44AD',
+    backgroundColor: C.accent,
     borderWidth: 3,
-    borderColor: '#FFFFFF',
+    borderColor: C.text,
   },
 });

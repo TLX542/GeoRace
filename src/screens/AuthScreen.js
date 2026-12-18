@@ -1,30 +1,34 @@
-import React, { useState } from 'react';
-import { StyleSheet, View } from 'react-native';
-
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { colors as C } from '../theme';
+import Onboarding from './Onboarding';
 import LoginScreen from './LoginScreen';
 import RegisterScreen from './RegisterScreen';
 
-/**
- * Auth gate shown when no user is signed in. Toggles between the login and
- * registration forms. Once authenticated, App.js replaces this with the tab
- * navigator.
- */
-export default function AuthScreen() {
-  const [mode, setMode] = useState('login');
+const SEEN = 'georace:onboarding:v1';
 
-  return (
-    <View style={styles.container}>
-      {mode === 'login' ? (
-        <LoginScreen onRegister={() => setMode('register')} />
-      ) : (
-        <RegisterScreen onLogin={() => setMode('login')} />
-      )}
-    </View>
-  );
+export default function AuthScreen({ onDemo }) {
+  const [mode,setMode]=useState(null);
+  const [email,setEmail]=useState('');
+
+  useEffect(()=>{
+    let live=true;
+    AsyncStorage.getItem(SEEN).then(seen=>{
+      if(live)setMode(seen ? 'login':'intro');
+    }).catch(()=>{if(live)setMode('login');});
+    return ()=>{live=false;};
+  },[]);
+
+  const finish=next=>{
+    AsyncStorage.setItem(SEEN,'1').catch(()=>{});
+    if(next==='demo')onDemo();
+    else setMode(next);
+  };
+  if(!mode)return <ActivityIndicator style={{flex:1}} color={C.accent}/>;
+  if(mode==='intro')return <Onboarding onDemo={()=>finish('demo')} onLogin={()=>finish('login')}
+    onRegister={()=>finish('register')}/>;
+  const Form=mode==='login'?LoginScreen:RegisterScreen;
+  return <Form email={email} setEmail={setEmail} onDemo={onDemo} onIntro={()=>setMode('intro')}
+    onSwitch={()=>setMode(mode==='login'?'register':'login')}/>;
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
-});

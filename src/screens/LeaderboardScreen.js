@@ -1,3 +1,4 @@
+import { colors as C } from '../theme';
 import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
@@ -54,26 +55,26 @@ export default function LeaderboardScreen() {
           <Text style={styles.myRankTime}>{formatDuration(item.myBestMs)}</Text>
         </View>
       ) : (
-        <Text style={styles.notRaced}>Pas couru</Text>
+        <Text style={styles.notRaced}>À courir</Text>
       )}
-      <Ionicons name="chevron-forward" size={20} color="#999" />
+      <Ionicons name="chevron-forward" size={20} color={C.secondary} />
     </TouchableOpacity>
   );
 
   return (
     <View style={styles.container}>
       {error ? <Text style={styles.error}>{error}</Text> : null}
-      {!courses && !error ? <ActivityIndicator style={styles.spinner} color="#111" /> : null}
+      {!courses && !error ? <ActivityIndicator style={styles.spinner} color={C.accent} /> : null}
       {courses ? (
         <FlatList
           data={courses}
           keyExtractor={(c) => c.id}
           renderItem={renderCourse}
           contentContainerStyle={styles.content}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} />}
+          refreshControl={<RefreshControl tintColor={C.accent} colors={[C.accent]} refreshing={refreshing} onRefresh={refresh} />}
           ListEmptyComponent={
             <Text style={styles.empty}>
-              Aucun parcours. Crée-en un depuis l'écran Run, ou ajoute des amis pour courir les leurs.
+              Aucun parcours. Crée-en un depuis l'écran Course, ou ajoute des amis pour courir les leurs.
             </Text>
           }
         />
@@ -93,7 +94,7 @@ export default function LeaderboardScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: C.background,
   },
   content: {
     paddingHorizontal: 20,
@@ -104,23 +105,25 @@ const styles = StyleSheet.create({
     marginVertical: 24,
   },
   error: {
-    color: '#E74C3C',
+    color: C.dangerText,
     textAlign: 'center',
     marginTop: 16,
     paddingHorizontal: 20,
   },
   empty: {
-    color: '#999',
+    color: C.muted,
     fontSize: 14,
     textAlign: 'center',
     marginTop: 24,
   },
   row: {
+    borderWidth: 1,
+    borderColor: C.border,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: '#F6F6F6',
-    borderRadius: 12,
+    backgroundColor: C.surface,
+    borderRadius: 16,
     padding: 14,
   },
   rowText: {
@@ -129,11 +132,11 @@ const styles = StyleSheet.create({
   name: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#111',
+    color: C.text,
   },
   subtitle: {
     fontSize: 12,
-    color: '#666',
+    color: C.secondary,
     marginTop: 2,
   },
   myRank: {
@@ -142,14 +145,14 @@ const styles = StyleSheet.create({
   myRankValue: {
     fontSize: 18,
     fontWeight: '800',
-    color: '#1DB954',
+    color: C.accent,
   },
   myRankTime: {
     fontSize: 12,
-    color: '#666',
+    color: C.secondary,
   },
   notRaced: {
     fontSize: 12,
-    color: '#999',
+    color: C.muted,
   },
 });

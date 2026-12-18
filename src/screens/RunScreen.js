@@ -1,11 +1,10 @@
+import { colors as C } from '../theme';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, StyleSheet, View } from 'react-native';
-import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import MapRun from '../components/MapRun';
 import RunControls from '../components/RunControls';
 import GhostHUD from '../components/GhostHUD';
-import DebugHUD from '../components/DebugHUD';
+import CoursePicker, { presetTitle } from '../components/CoursePicker';
 import CheckpointToast from '../components/CheckpointToast';
 import ResultsModal from '../components/ResultsModal';
 import DevJoystick from '../components/DevJoystick';
@@ -13,7 +12,7 @@ import OffRouteBanner from '../components/OffRouteBanner';
 import { subscribeMockLocation } from '../services/mockLocation';
 import { useRunStore, buildCheckpoints } from '../stores/runStore';
 import { useCourseStore } from '../stores/courseStore';
-import { ghostDistanceAtTime, ghostPositionAtTime, ghostTimeAtDistance, buildGhostFromDummy, buildGhostFromPrefab, buildGhostFromPrefabAsync, buildGhostFromRun } from '../services/ghost';
+import { ghostPositionAtTime, ghostTimeAtDistance, buildGhostFromDummy, buildGhostFromPrefab, buildGhostFromPrefabAsync, buildGhostFromRun } from '../services/ghost';
 import { PREFAB_GHOSTS } from '../data/prefab-ghosts';
 import {
   ensureLocationPermissions,
@@ -24,7 +23,9 @@ import {
 import { formatDuration } from '../utils/time';
 
 export default function RunScreen() {
-  const init = useRunStore((s) => s.init);
+  const [choosing, setChoosing] = useState(false);
+  const setGhostMode = useRunStore(s => s.setGhostMode);
+  const pace = useRunStore(s => s.ghostPaceMsPerKm);
   const startRun = useRunStore((s) => s.startRun);
   const stopRun = useRunStore((s) => s.stopRun);
   const pauseRun = useRunStore((s) => s.pauseRun);
@@ -41,7 +42,6 @@ export default function RunScreen() {
   const ghostRun = useRunStore((s) => s.ghostRun);
   const checkpoints = useRunStore((s) => s.checkpoints);
   const lastLocation = useRunStore((s) => s.lastLocation);
-  const lastUpdateMs = useRunStore((s) => s.lastUpdateMs);
   const ghostMode = useRunStore((s) => s.ghostMode);
   const setRefreshPreview = useRunStore((s) => s.setRefreshPreview);
   const lastRun = useRunStore((s) => s.lastRun);
@@ -69,14 +69,10 @@ export default function RunScreen() {
   // Map follows the user (⊙ toggles it, on by default and at each race start)
   const [following, setFollowing] = useState(true);
   const racing = isRunning || starting;
-  const tabBarHeight = useBottomTabBarHeight();
-  const insets = useSafeAreaInsets();
-  const bottomInset = Math.max(tabBarHeight, insets.bottom);
 
   useEffect(() => {
-    init();
     loadCourses();
-  }, [init, loadCourses]);
+  }, [loadCourses]);
 
   // A run was interrupted (app crash / kill): offer to resume, save or discard it
   useEffect(() => {
@@ -176,14 +172,14 @@ export default function RunScreen() {
         let preview;
         try {
           preview = await Promise.race([
-            buildGhostFromPrefabAsync(prefab),
+            buildGhostFromPrefabAsync({ ...prefab, paceMsPerKm: pace }),
             new Promise((_, reject) =>
               setTimeout(() => reject(new Error('preview build timeout')), 10000)
             ),
           ]);
         } catch {
           // Fall back to straight-line preview if the async (OSRM) build fails or times out
-          preview = buildGhostFromPrefab(prefab);
+          preview = buildGhostFromPrefab({ ...prefab, paceMsPerKm: pace });
         }
         if (!cancelled) setPreviewGhost(preview);
         if (wasRefreshing) setRefreshPreview(false);
@@ -214,7 +210,7 @@ export default function RunScreen() {
     };
     // mockEnabled: rebuild the preview (e.g. test route "départ ici") from the
     // simulated position when the dev joystick is toggled
-  }, [ghostMode, lastRun, isRunning, mockEnabled, courses, friendCourses]);
+  }, [ghostMode, pace, lastRun, isRunning, mockEnabled, courses, friendCourses]);
 
   useEffect(() => {
     if (!__DEV__) return undefined;
@@ -226,6 +222,10 @@ export default function RunScreen() {
     return () => sub.remove();
   }, []);
 
+  const course = [...courses, ...friendCourses].find(c => 'course:' + c.id === ghostMode);
+  const preset = PREFAB_GHOSTS.find(p => 'prefab:' + p.id === ghostMode);
+  const courseName = course?.name || (preset && presetTitle(preset)) ||
+    (ghostMode === 'dummy' ? 'Parcours de test' : ghostMode === 'last' ? 'Ma dernière course' : 'Choisir un parcours');
   const activeGhost = isRunning ? ghostRun : previewGhost;
   // Outside a run the store's lastLocation is stale (last run): use the live position
   const mapLocation = racing
@@ -236,10 +236,7 @@ export default function RunScreen() {
     () => (isRunning ? ghostPositionAtTime(activeGhost, elapsedMs) : null),
     [activeGhost, elapsedMs, isRunning]
   );
-  const ghostDistance = useMemo(
-    () => (isRunning ? ghostDistanceAtTime(activeGhost, elapsedMs) : 0),
-    [activeGhost, elapsedMs, isRunning]
-  );
+
   // Time delta: how many ms the player is behind (+) or ahead (-) of the ghost
   // at the player's current distance. ghostTimeAtDistance gives the ghost's
   // elapsed time when it covered the same distance the player has covered so far.
@@ -266,14 +263,14 @@ export default function RunScreen() {
     const result = await startRun(options);
     if (!result.ok) {
       if (result.error === 'not_at_start') {
-        Alert.alert('GPS', 'Move to the start point to begin the race.');
+        Alert.alert('GPS', 'Rejoins le point de départ pour lancer la course.');
       } else if (result.error === 'course_missing') {
-        Alert.alert('Parcours', 'Ce parcours est introuvable. Choisis-en un autre dans Settings.');
+        Alert.alert('Parcours', 'Ce parcours est introuvable. Choisis-en un autre dans Réglages.');
       } else {
         const message =
           result.error === 'permission'
-            ? "Active les permissions de localisation pour demarrer un run."
-            : "GPS indisponible. Active le service de localisation et reessaie.";
+            ? "Active les permissions de localisation pour démarrer une course."
+            : "GPS indisponible. Active le service de localisation et réessaie.";
         Alert.alert('GPS', message);
       }
     }
@@ -311,7 +308,7 @@ export default function RunScreen() {
   const handleResume = async () => {
     const result = await resumeRun();
     if (!result.ok) {
-      Alert.alert('GPS', 'GPS indisponible. Active le service de localisation et reessaie.');
+      Alert.alert('GPS', 'GPS indisponible. Active le service de localisation et réessaie.');
     }
   };
 
@@ -343,6 +340,10 @@ export default function RunScreen() {
       <CheckpointToast checkpoint={lastCrossedCheckpoint} hasGhost={!!activeGhost} />
       {isRunning ? <OffRouteBanner offRoute={offRoute} elapsedMs={elapsedMs} /> : null}
       <RunControls
+        courseName={courseName}
+        reference={activeGhost}
+        sourceLabel={mockEnabled ? 'GPS SIMULÉ' : preset ? 'PARCOURS PRÉDÉFINI' : ghostMode === 'dummy' ? 'TEST' : 'GHOST RACE'}
+        onChoose={() => setChoosing(true)}
         isRunning={isRunning}
         isPaused={isPaused}
         distanceM={distanceM}
@@ -359,6 +360,18 @@ export default function RunScreen() {
         startCountdown={startCountdown}
         bottomInset={3}
       />
+      {choosing && (
+        <CoursePicker visible current={ghostMode} courses={courses} friends={friendCourses}
+          onClose={() => setChoosing(false)}
+          onSelect={mode => {
+            setChoosing(false);
+            if (mode === ghostMode) return;
+            setFollowing(mode === 'dummy');
+            setGhostMode(mode);
+            setRefreshPreview(true);
+          }}
+        />
+      )}
       {/* Race results modal – shown when all checkpoints are crossed */}
       <ResultsModal visible={raceFinished} results={raceResults} onDismiss={dismissResults} />
     </View>
@@ -368,6 +381,6 @@ export default function RunScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: C.background,
   },
 });

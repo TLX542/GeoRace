@@ -1,3 +1,4 @@
+import { colors as C } from '../theme';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -157,7 +158,7 @@ export default function FriendsScreen() {
           autoCapitalize="none"
           autoCorrect={false}
         />
-        {searching ? <ActivityIndicator style={styles.spinner} color="#111" /> : null}
+        {searching ? <ActivityIndicator style={styles.spinner} color={C.accent} /> : null}
         {!searching && query.trim().length >= 2 && results.length === 0 ? (
           <Text style={styles.empty}>Aucun joueur trouvé.</Text>
         ) : null}
@@ -191,7 +192,7 @@ export default function FriendsScreen() {
         ) : null}
 
         <Text style={styles.section}>Mes amis ({friends.length})</Text>
-        {loading && friends.length === 0 ? <ActivityIndicator style={styles.spinner} color="#111" /> : null}
+        {loading && friends.length === 0 ? <ActivityIndicator style={styles.spinner} color={C.accent} /> : null}
         {!loading && friends.length === 0 ? (
           <Text style={styles.empty}>Pas encore d'amis. Cherche un joueur par son pseudo ou son code ami pour l'ajouter.</Text>
         ) : null}
@@ -202,7 +203,7 @@ export default function FriendsScreen() {
             onLongPress={() => handleRemoveFriend(friend)}
           >
             <Row name={friend.username} subtitle={`Amis depuis le ${new Date(friend.since).toLocaleDateString()}`}>
-              <Ionicons name="chevron-forward" size={20} color="#999" />
+              <Ionicons name="chevron-forward" size={20} color={C.secondary} />
             </Row>
           </TouchableOpacity>
         ))}
@@ -242,7 +243,7 @@ function SmallButton({ label, onPress, secondary }) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: C.background,
   },
   content: {
     paddingHorizontal: 20,
@@ -250,34 +251,36 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   codeCard: {
+    backgroundColor: C.selected,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     borderWidth: 1,
-    borderColor: '#1DB954',
-    borderRadius: 12,
+    borderColor: C.accent,
+    borderRadius: 16,
     padding: 14,
   },
   codeLabel: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#666',
+    color: C.secondary,
   },
   code: {
     fontSize: 22,
     fontWeight: '800',
-    color: '#111',
+    color: C.text,
     letterSpacing: 2,
     marginTop: 2,
   },
   input: {
+    backgroundColor: C.surface,
     height: 48,
     borderWidth: 1,
-    borderColor: '#DDD',
-    borderRadius: 10,
+    borderColor: C.border,
+    borderRadius: 16,
     paddingHorizontal: 14,
     fontSize: 15,
-    color: '#111',
+    color: C.text,
   },
   spinner: {
     marginVertical: 8,
@@ -285,38 +288,38 @@ const styles = StyleSheet.create({
   section: {
     marginTop: 16,
     fontWeight: '600',
-    color: '#333',
+    color: C.text,
   },
   firstSection: {
     marginTop: 0,
   },
   rowUnread: {
     borderWidth: 1,
-    borderColor: '#1DB954',
+    borderColor: C.accent,
   },
 
   empty: {
-    color: '#999',
+    color: C.muted,
     fontSize: 14,
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: '#F6F6F6',
-    borderRadius: 12,
+    backgroundColor: C.surface,
+    borderRadius: 16,
     padding: 12,
   },
   avatar: {
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: '#1DB954',
+    backgroundColor: C.accent,
     alignItems: 'center',
     justifyContent: 'center',
   },
   avatarText: {
-    color: '#fff',
+    color: C.background,
     fontWeight: '800',
     fontSize: 16,
   },
@@ -326,34 +329,34 @@ const styles = StyleSheet.create({
   name: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#111',
+    color: C.text,
   },
   subtitle: {
     fontSize: 12,
-    color: '#666',
+    color: C.secondary,
     marginTop: 2,
   },
   tag: {
     fontSize: 13,
-    color: '#666',
+    color: C.secondary,
   },
   button: {
-    backgroundColor: '#1DB954',
+    backgroundColor: C.accent,
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 8,
   },
   buttonSecondary: {
-    backgroundColor: '#fff',
+    backgroundColor: C.surface,
     borderWidth: 1,
-    borderColor: '#DDD',
+    borderColor: C.border,
   },
   buttonText: {
-    color: '#fff',
+    color: C.background,
     fontWeight: '700',
     fontSize: 13,
   },
   buttonTextSecondary: {
-    color: '#333',
+    color: C.text,
   },
 });

@@ -1,3 +1,4 @@
+import { colors as C, mapStyle } from '../theme';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -16,10 +17,10 @@ import { buildCourseDraft, MIN_COURSE_DISTANCE_M } from '../services/course';
 import { formatDuration } from '../utils/time';
 
 const KIND_COLORS = {
-  start: '#1DB954',
-  manual: '#8E44AD',
-  auto: '#F39C12',
-  finish: '#111111',
+  start: C.success,
+  manual: C.accent,
+  auto: C.warning,
+  finish: C.text,
 };
 
 function defaultName(run) {
@@ -92,7 +93,7 @@ export default function CourseDraftModal() {
       setGhostMode(`course:${course.id}`);
       setRefreshPreview(true);
       closeCourseDraft();
-      Alert.alert('Parcours créé', `« ${course.name} » est sélectionné. Va au départ et appuie sur Start pour le courir.`);
+      Alert.alert('Parcours créé', `« ${course.name} » est sélectionné. Va au départ et appuie sur « Lancer la course » pour le courir.`);
     } catch (error) {
       Alert.alert(
         'Parcours',
@@ -114,7 +115,7 @@ export default function CourseDraftModal() {
         <Text style={styles.title}>Nouveau parcours</Text>
 
         <View style={styles.mapWrapper}>
-          <MapView ref={mapRef} style={styles.map} onMapReady={fitMap} onLayout={fitMap}>
+          <MapView userInterfaceStyle="dark" customMapStyle={mapStyle} ref={mapRef} style={styles.map} onMapReady={fitMap} onLayout={fitMap}>
             {rawPoints.length > 1 ? (
               <Polyline
                 coordinates={rawPoints.map((p) => ({ latitude: p.lat, longitude: p.lng }))}
@@ -125,7 +126,7 @@ export default function CourseDraftModal() {
             {ready ? (
               <Polyline
                 coordinates={draft.points.map((p) => ({ latitude: p.lat, longitude: p.lng }))}
-                strokeColor="#4A90E2"
+                strokeColor={C.accent}
                 strokeWidth={4}
               />
             ) : null}
@@ -145,7 +146,7 @@ export default function CourseDraftModal() {
           </MapView>
           {building ? (
             <View style={styles.overlay}>
-              <ActivityIndicator color="#111" />
+              <ActivityIndicator color={C.accent} />
               <Text style={styles.overlayText}>Recalage du tracé sur les chemins…</Text>
             </View>
           ) : null}
@@ -168,7 +169,7 @@ export default function CourseDraftModal() {
               <Text style={[styles.legendItem, { color: KIND_COLORS.auto }]}>● Auto</Text>
               <Text style={[styles.legendItem, { color: KIND_COLORS.finish }]}>● Arrivée</Text>
             </View>
-            <TextInput
+            <TextInput selectionColor={C.accent} placeholderTextColor={C.muted}
               style={styles.input}
               value={name}
               onChangeText={setName}
@@ -192,7 +193,7 @@ export default function CourseDraftModal() {
           </TouchableOpacity>
           {ready ? (
             <TouchableOpacity style={[styles.button, styles.save]} onPress={handleSave} disabled={saving}>
-              {saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveText}>Créer le parcours</Text>}
+              {saving ? <ActivityIndicator color={C.background} /> : <Text style={styles.saveText}>Créer le parcours</Text>}
             </TouchableOpacity>
           ) : null}
         </View>
@@ -204,19 +205,20 @@ export default function CourseDraftModal() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: C.background,
     paddingHorizontal: 16,
     paddingTop: 56,
     paddingBottom: 32,
   },
   title: {
+    color: C.text,
     fontSize: 20,
     fontWeight: '700',
     marginBottom: 12,
   },
   mapWrapper: {
     flex: 1,
-    borderRadius: 12,
+    borderRadius: 16,
     overflow: 'hidden',
     marginBottom: 12,
   },
@@ -225,20 +227,21 @@ const styles = StyleSheet.create({
   },
   overlay: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(255,255,255,0.8)',
+    backgroundColor: 'rgba(10,10,10,0.86)',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
   },
   overlayText: {
-    color: '#333',
+    color: C.text,
   },
   info: {
+    color: C.text,
     fontWeight: '600',
     marginBottom: 4,
   },
   hint: {
-    color: '#666',
+    color: C.secondary,
     fontSize: 12,
     marginBottom: 8,
   },
@@ -249,20 +252,23 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   legendItem: {
+    color: C.text,
     fontSize: 12,
     fontWeight: '600',
   },
   input: {
+    color: C.text,
+    backgroundColor: C.surface,
     borderWidth: 1,
-    borderColor: '#DDD',
-    borderRadius: 10,
+    borderColor: C.border,
+    borderRadius: 16,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 16,
     marginBottom: 12,
   },
   error: {
-    color: '#C0392B',
+    color: C.dangerText,
     marginBottom: 12,
   },
   row: {
@@ -271,25 +277,25 @@ const styles = StyleSheet.create({
   },
   button: {
     flex: 1,
-    borderRadius: 10,
+    borderRadius: 16,
     paddingVertical: 12,
     alignItems: 'center',
     justifyContent: 'center',
     minHeight: 48,
   },
   cancel: {
-    backgroundColor: '#F0F0F0',
+    backgroundColor: C.surface,
   },
   cancelText: {
-    color: '#111',
+    color: C.text,
     fontWeight: '700',
     fontSize: 16,
   },
   save: {
-    backgroundColor: '#1DB954',
+    backgroundColor: C.accent,
   },
   saveText: {
-    color: '#fff',
+    color: C.background,
     fontWeight: '700',
     fontSize: 16,
   },

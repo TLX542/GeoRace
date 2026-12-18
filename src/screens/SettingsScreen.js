@@ -1,12 +1,15 @@
-import React, { useCallback } from 'react';
+import { presetTitle } from '../components/CoursePicker';
+import { colors as C } from '../theme';
+import React, { useEffect, useState } from 'react';
+import Onboarding from './Onboarding';
 import { Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { useFocusEffect } from '@react-navigation/native';
 import { useAuthStore } from '../stores/authStore';
 import { useRunStore } from '../stores/runStore';
 import { useCourseStore } from '../stores/courseStore';
 import { PREFAB_GHOSTS } from '../data/prefab-ghosts';
 
 export default function SettingsScreen() {
+  const [intro, setIntro] = useState(false);
   const ghostMode = useRunStore((s) => s.ghostMode);
   const setGhostMode = useRunStore((s) => s.setGhostMode);
   const setRefreshPreview = useRunStore((s) => s.setRefreshPreview);
@@ -17,11 +20,9 @@ export default function SettingsScreen() {
   const loadCourses = useCourseStore((s) => s.loadCourses);
   const deleteCourse = useCourseStore((s) => s.deleteCourse);
 
-  useFocusEffect(
-    useCallback(() => {
-      loadCourses();
-    }, [loadCourses])
-  );
+  useEffect(() => {
+    loadCourses();
+  }, [loadCourses]);
 
   const selectGhost = (mode) => {
     setGhostMode(mode);
@@ -60,9 +61,13 @@ export default function SettingsScreen() {
     ]);
   };
 
+  if (intro) return <Onboarding onClose={() => setIntro(false)}/>;
+
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      <Text style={styles.title}>Settings</Text>
+      <TouchableOpacity accessibilityRole="button" style={styles.choiceFull} onPress={() => setIntro(true)}>
+        <Text style={{color:C.accent,fontWeight:'700'}}>Revoir la présentation de GeoRace</Text>
+      </TouchableOpacity>
 
       {user && (
         <>
@@ -78,7 +83,7 @@ export default function SettingsScreen() {
       <View style={styles.column}>
         {courses.length === 0 ? (
           <Text style={styles.empty}>
-            Aucun parcours. Crée-en un avec « Créer un parcours » sur l'écran Run, ou depuis un run de l'historique (Profil).
+            Aucun parcours. Crée-en un avec « Créer un parcours » sur l'écran Course, ou depuis un run de l'historique (Profil).
           </Text>
         ) : null}
         {courses.map((course) => {
@@ -99,7 +104,7 @@ export default function SettingsScreen() {
         {courses.length > 0 ? <Text style={styles.empty}>Appui long sur un parcours pour le supprimer.</Text> : null}
       </View>
 
-      <Text style={styles.section}>Parcours Nancy (prefab)</Text>
+      <Text style={styles.section}>Nancy · parcours prédéfinis</Text>
       <View style={styles.column}>
         {PREFAB_GHOSTS.map((ghost) => {
           const key = `prefab:${ghost.id}`;
@@ -112,7 +117,7 @@ export default function SettingsScreen() {
                 setRefreshPreview(true);
               }}
             >
-              <Text style={styles.choiceText}>{ghost.name}</Text>
+              <Text style={styles.choiceText}>{presetTitle(ghost)}</Text>
             </TouchableOpacity>
           );
         })}
@@ -120,7 +125,7 @@ export default function SettingsScreen() {
 
       {__DEV__ && (
         <>
-          <Text style={styles.section}>Test (dev uniquement)</Text>
+          <Text style={styles.section}>Simulation GPS</Text>
           <TouchableOpacity
             style={[styles.choiceFull, ghostMode === 'dummy' && styles.choiceActive]}
             onPress={() => {
@@ -133,7 +138,7 @@ export default function SettingsScreen() {
         </>
       )}
 
-      <Text style={styles.section}>Donnees locales</Text>
+      <Text style={styles.section}>Données locales</Text>
       <TouchableOpacity style={styles.clearButton} onPress={handleClear}>
         <Text style={styles.clearText}>Supprimer l'historique</Text>
       </TouchableOpacity>
@@ -144,7 +149,7 @@ export default function SettingsScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: C.background,
   },
   content: {
     paddingHorizontal: 16,
@@ -152,65 +157,62 @@ const styles = StyleSheet.create({
     paddingBottom: 32,
   },
   empty: {
-    color: '#666',
+    color: C.secondary,
     fontSize: 12,
-  },
-  title: {
-    fontSize: 20,
-    fontWeight: '700',
-    marginBottom: 12,
   },
   section: {
     marginTop: 16,
     marginBottom: 8,
     fontWeight: '600',
-    color: '#333',
+    color: C.text,
   },
   column: {
     gap: 10,
   },
   accountText: {
     fontSize: 15,
-    color: '#333',
+    color: C.text,
     marginBottom: 10,
     marginTop: 4,
   },
   logoutButton: {
     marginTop: 12,
     padding: 12,
-    backgroundColor: '#FDECEA',
-    borderRadius: 10,
+    backgroundColor: C.dangerSurface,
+    borderRadius: 16,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#E74C3C',
+    borderColor: C.dangerText,
   },
   logoutText: {
-    color: '#E74C3C',
+    color: C.dangerText,
     fontWeight: '700',
   },
   choiceFull: {
+    backgroundColor: C.surface,
     borderWidth: 1,
-    borderColor: '#DDD',
+    borderColor: C.border,
     padding: 12,
-    borderRadius: 10,
+    borderRadius: 16,
     alignItems: 'center',
   },
   choiceActive: {
-    borderColor: '#4A90E2',
-    backgroundColor: '#EAF2FD',
+    borderColor: C.accent,
+    backgroundColor: C.selected,
   },
   choiceText: {
+    color: C.text,
     fontWeight: '600',
   },
   clearButton: {
     marginTop: 12,
     padding: 12,
-    backgroundColor: '#FDECEA',
-    borderRadius: 10,
+    backgroundColor: C.dangerSurface,
+    borderRadius: 16,
     alignItems: 'center',
   },
   clearText: {
-    color: '#E74C3C',
+    color: C.dangerText,
     fontWeight: '700',
   },
 });

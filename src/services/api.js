@@ -39,22 +39,40 @@ async function request(path, options = {}) {
     headers.Authorization = `Bearer ${authToken}`;
   }
 
-  const res = await fetch(`${API_BASE_URL}${path}`, {
-    ...options,
-    headers,
+  const controller = new AbortController();
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error('GeoRace ne répond pas après 10 secondes. Vérifie ta connexion et réessaie.'));
+      controller.abort();
+    }, 10000);
   });
-
-  const contentType = res.headers.get('content-type') || '';
-  const data = contentType.includes('application/json') ? await res.json() : { text: await res.text() };
-
-  if (!res.ok) {
-    const error = new Error(data?.error || `Request failed (${res.status})`);
-    error.status = res.status;
-    error.data = data;
-    throw error;
+  async function send() {
+    const res = await fetch(`${API_BASE_URL}${path}`, {
+      ...options,
+      headers,
+      signal: controller.signal,
+    });
+    const contentType = res.headers.get('content-type') || '';
+    const data = contentType.includes('application/json') ? await res.json() : { text: await res.text() };
+    if (!res.ok) {
+      const error = new Error(data?.error || `Request failed (${res.status})`);
+      error.status = res.status;
+      error.data = data;
+      throw error;
+    }
+    return data;
   }
-
-  return data;
+  try {
+    return await Promise.race([send(), timeout]);
+  } catch (error) {
+    if (error instanceof TypeError && !error.status) {
+      throw new Error('Serveur GeoRace inaccessible. Vérifie ta connexion et réessaie.');
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export function setAuthToken(token) {

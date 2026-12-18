@@ -1,8 +1,14 @@
+import { colors as C } from '../theme';
+import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { formatDuration, paceFrom } from '../utils/time';
 
 export default function RunControls({
+  courseName,
+  reference,
+  sourceLabel,
+  onChoose,
   isRunning,
   isPaused = false,
   distanceM,
@@ -21,21 +27,39 @@ export default function RunControls({
 }) {
   const countdownActive = starting || startCountdown > 0;
 
+  const preview = !isRunning && !countdownActive;
+  const distance = preview ? reference?.distanceM : distanceM;
+  const duration = preview ? reference?.durationMs : elapsedMs;
+  const metrics = [
+    ['Distance', distance != null ? (distance / 1000).toFixed(2).replace('.', ',') : '—', 'km'],
+    [preview ? 'Temps cible' : 'Temps', duration != null ? formatDuration(duration) : '—', ''],
+    ['Allure', paceFrom(distance, duration), '/km'],
+  ];
+
   return (
-    <View style={[styles.container, { paddingBottom: 16 + bottomInset }]}>
+    <View style={[styles.container, { paddingBottom: 4 + bottomInset }]}>
+      {preview && (
+        <TouchableOpacity style={styles.route} onPress={onChoose} accessibilityRole="button"
+          accessibilityLabel={'Changer de parcours. ' + courseName}>
+          <View style={styles.routeIcon}>
+            <Ionicons name="flag" size={20} color={C.accent} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.eyebrow}>{sourceLabel}</Text>
+            <Text style={styles.routeName} numberOfLines={1}>{courseName}</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color={C.secondary} />
+        </TouchableOpacity>
+      )}
       <View style={styles.stats}>
-        <View style={styles.statBlock}>
-          <Text style={styles.label}>Distance</Text>
-          <Text style={styles.value}>{(distanceM / 1000).toFixed(2)} km</Text>
-        </View>
-        <View style={styles.statBlock}>
-          <Text style={styles.label}>Temps</Text>
-          <Text style={styles.value}>{formatDuration(elapsedMs)}</Text>
-        </View>
-        <View style={styles.statBlock}>
-          <Text style={styles.label}>Allure</Text>
-          <Text style={styles.value}>{paceFrom(distanceM, elapsedMs)} /km</Text>
-        </View>
+        {metrics.map(([label, value, unit], index) => (
+          <View key={label} style={[styles.statBlock, index > 0 && styles.separator]}>
+            <Text style={styles.label}>{label}</Text>
+            <Text numberOfLines={1} adjustsFontSizeToFit style={styles.value}>
+              {value}<Text style={styles.unit}>{unit ? ' ' + unit : ''}</Text>
+            </Text>
+          </View>
+        ))}
       </View>
 
       {recordingCourse && (isRunning || countdownActive) ? (
@@ -51,11 +75,11 @@ export default function RunControls({
             onPress={onStart}
             disabled={countdownActive}
           >
-            <Text style={styles.buttonText}>{startCountdown > 0 ? `${startCountdown}` : 'Start'}</Text>
+            <Text numberOfLines={1} adjustsFontSizeToFit style={styles.buttonText}>{startCountdown > 0 ? `${startCountdown}` : starting ? 'Préparation…' : 'Lancer la course'}</Text>
           </TouchableOpacity>
           {onRecordCourse && !countdownActive ? (
             <TouchableOpacity style={[styles.button, styles.secondary]} onPress={onRecordCourse}>
-              <Text style={styles.secondaryText}>Créer un parcours</Text>
+              <Text style={styles.secondaryText}>＋  Créer un parcours</Text>
             </TouchableOpacity>
           ) : null}
         </>
@@ -65,7 +89,7 @@ export default function RunControls({
             style={[styles.button, styles.rowButton, isPaused ? styles.start : styles.pause]}
             onPress={isPaused ? onResume : onPause}
           >
-            <Text style={styles.buttonText}>{isPaused ? 'Reprendre' : 'Pause'}</Text>
+            <Text numberOfLines={1} adjustsFontSizeToFit style={styles.buttonText}>{isPaused ? 'Reprendre' : 'Pause'}</Text>
           </TouchableOpacity>
           {recordingCourse ? (
             <TouchableOpacity
@@ -73,11 +97,11 @@ export default function RunControls({
               onPress={onDropCheckpoint}
               disabled={isPaused}
             >
-              <Text style={styles.buttonText}>Checkpoint</Text>
+              <Text numberOfLines={1} adjustsFontSizeToFit style={styles.buttonText}>Checkpoint</Text>
             </TouchableOpacity>
           ) : null}
           <TouchableOpacity style={[styles.button, styles.rowButton, styles.stop]} onPress={onStop}>
-            <Text style={styles.buttonText}>{recordingCourse ? 'Terminer' : 'Stop'}</Text>
+            <Text numberOfLines={1} adjustsFontSizeToFit style={styles.buttonText}>{recordingCourse ? 'Terminer' : 'Stop'}</Text>
           </TouchableOpacity>
         </View>
       )}
@@ -89,10 +113,20 @@ const styles = StyleSheet.create({
   container: {
     padding: 16,
     borderTopWidth: 1,
-    borderTopColor: '#E6E6E6',
-    backgroundColor: '#FFFFFF',
+    borderTopColor: C.border,
+    backgroundColor: C.background,
   },
+  route: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 16 },
+  routeIcon: { width: 42, height: 42, backgroundColor: C.selected, borderRadius: 14,
+    justifyContent: 'center', alignItems: 'center' },
+  eyebrow: { fontSize: 10, fontWeight: '800', letterSpacing: 1.4, color: C.accent },
+  routeName: { fontSize: 18, fontWeight: '800', letterSpacing: -0.4, color: C.text, marginTop: 2 },
+  unit: { fontSize: 12, fontWeight: '500', color: C.secondary },
+  separator: { borderLeftWidth: 1, borderLeftColor: C.border },
   stats: {
+    backgroundColor: C.surface,
+    paddingVertical: 12,
+    borderRadius: 18,
     flexDirection: 'row',
     justifyContent: 'space-between',
     marginBottom: 12,
@@ -103,62 +137,64 @@ const styles = StyleSheet.create({
   },
   label: {
     fontSize: 12,
-    color: '#666',
+    color: C.secondary,
   },
   value: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#111',
+    fontSize: 21,
+    marginTop: 3,
+    fontVariant: ['tabular-nums'],
+    fontWeight: '800',
+    color: C.text,
   },
   button: {
-    borderRadius: 10,
+    borderRadius: 26,
     paddingVertical: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 48,
+    minHeight: 52,
   },
   row: {
     flexDirection: 'row',
-    gap: 12,
+    gap: 6,
   },
   rowButton: {
     flex: 1,
   },
   start: {
-    backgroundColor: '#1DB954',
+    backgroundColor: C.accent,
   },
   pause: {
-    backgroundColor: '#F39C12',
+    backgroundColor: C.warning,
   },
   checkpoint: {
-    backgroundColor: '#8E44AD',
+    backgroundColor: C.accent,
   },
   secondary: {
-    marginTop: 8,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 2,
-    borderColor: '#111',
+    marginTop: 4,
+    minHeight: 44,
+    paddingVertical: 8,
+    backgroundColor: C.background,
   },
   secondaryText: {
-    color: '#111',
+    color: C.accent,
     fontSize: 16,
     fontWeight: '700',
     textAlign: 'center',
   },
   recordingBanner: {
-    color: '#C0392B',
+    color: C.accent,
     fontWeight: '600',
     textAlign: 'center',
     marginBottom: 8,
   },
   stop: {
-    backgroundColor: '#E74C3C',
+    backgroundColor: C.error,
   },
   disabled: {
     opacity: 0.6,
   },
   buttonText: {
-    color: '#fff',
+    color: C.background,
     fontSize: 16,
     fontWeight: '700',
     textAlign: 'center',

@@ -1,3 +1,4 @@
+import { colors as C } from '../theme';
 import React, { useCallback } from 'react';
 import { Alert, FlatList, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
@@ -40,7 +41,7 @@ export default function ProfileScreen() {
   const header = (
     <View style={styles.header}>
       <View style={styles.card}>
-        <Text style={styles.title}>Profil</Text>
+        <Text style={styles.title}>Mon compte</Text>
         {user ? (
           <>
             <Text style={styles.fieldLabel}>Nom d'utilisateur</Text>
@@ -64,7 +65,7 @@ export default function ProfileScreen() {
       </View>
 
       <View style={styles.card}>
-        <Text style={styles.title}>Vos courses</Text>
+        <Text style={styles.title}>Mes courses</Text>
         <View style={styles.statRow}>
           <View style={styles.stat}>
             <Text style={styles.statValue}>{totalRuns}</Text>
@@ -93,7 +94,7 @@ export default function ProfileScreen() {
       ListEmptyComponent={<Text style={styles.empty}>Aucune course enregistrée pour l'instant.</Text>}
       renderItem={({ item }) => (
         <TouchableOpacity style={styles.runCard} activeOpacity={0.8} onPress={() => handlePress(item)}>
-          <Text style={styles.runTitle}>Run {new Date(item.startedAt).toLocaleString()}</Text>
+          <Text style={styles.runTitle}>Course du {new Date(item.startedAt).toLocaleString()}</Text>
           <Text style={styles.runMeta}>
             {(item.distanceM / 1000).toFixed(2)} km · {formatDuration(item.durationMs)}
           </Text>
@@ -107,7 +108,7 @@ export default function ProfileScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: C.background,
   },
   list: {
     paddingHorizontal: 20,
@@ -119,31 +120,31 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   card: {
-    backgroundColor: '#F6F6F6',
+    backgroundColor: C.surface,
     borderRadius: 14,
     padding: 18,
   },
   title: {
     fontSize: 22,
     fontWeight: '800',
-    color: '#111',
+    color: C.text,
     marginBottom: 14,
   },
   sectionTitle: {
     fontSize: 20,
     fontWeight: '800',
-    color: '#111',
+    color: C.text,
     marginTop: 4,
   },
   fieldLabel: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#666',
+    color: C.secondary,
     marginTop: 12,
   },
   fieldValue: {
     fontSize: 17,
-    color: '#111',
+    color: C.text,
     marginTop: 4,
   },
   statRow: {
@@ -153,45 +154,47 @@ const styles = StyleSheet.create({
   },
   stat: {
     flex: 1,
-    backgroundColor: '#fff',
-    borderRadius: 10,
+    backgroundColor: C.surface,
+    borderRadius: 16,
     padding: 12,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#EEE',
+    borderColor: C.border,
   },
   statValue: {
+    fontVariant: ['tabular-nums'],
     fontSize: 20,
     fontWeight: '800',
-    color: '#1DB954',
+    color: C.accent,
   },
   statLabel: {
     fontSize: 12,
-    color: '#666',
+    color: C.secondary,
     marginTop: 4,
     textAlign: 'center',
   },
   empty: {
-    color: '#999',
+    color: C.muted,
     fontSize: 14,
     marginTop: 10,
     textAlign: 'center',
   },
   runCard: {
-    backgroundColor: '#F6F6F6',
+    backgroundColor: C.surface,
     padding: 14,
-    borderRadius: 10,
+    borderRadius: 16,
     marginBottom: 10,
   },
   runTitle: {
+    color: C.text,
     fontWeight: '600',
     marginBottom: 4,
   },
   runMeta: {
-    color: '#444',
+    color: C.secondary,
   },
   pending: {
-    color: '#B26A00',
+    color: C.warning,
     marginTop: 4,
     fontSize: 12,
   },

@@ -1,3 +1,4 @@
+import { colors as C } from '../theme';
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
@@ -23,15 +24,16 @@ export default function GhostHUD({ deltaMs }) {
   // Negative delta means the player has covered their current distance FASTER
   // than the ghost did → player is ahead.
   const ahead = deltaMs < 0;
-  const formatted = formatTimeDelta(deltaMs);
+  const tied = deltaMs === 0;
+  const formatted = !tied && Math.abs(deltaMs) < 1000 ? '< 1 s' : formatTimeDelta(deltaMs);
 
   return (
     <View style={styles.container}>
-      <Text style={styles.title}>Ghost</Text>
-      <Text style={[styles.value, ahead ? styles.ahead : styles.behind]}>
-        {ahead ? '-' : '+'}{formatted}
+      <Text style={styles.title}>GHOST</Text>
+      <Text style={[styles.value, tied ? { color: C.text } : ahead ? styles.ahead : styles.behind]}>
+        {Math.abs(deltaMs) < 1000 ? '' : ahead ? '−' : '+'}{formatted}
       </Text>
-      <Text style={styles.caption}>{ahead ? 'En avance' : 'En retard'}</Text>
+      <Text style={styles.caption}>{tied ? 'À égalité' : ahead ? 'En avance' : 'En retard'}</Text>
     </View>
   );
 }
@@ -41,10 +43,10 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 12,
     left: 12,
-    backgroundColor: 'rgba(255,255,255,0.95)',
+    backgroundColor: 'rgba(10,10,10,0.94)',
     paddingVertical: 10,
     paddingHorizontal: 12,
-    borderRadius: 10,
+    borderRadius: 16,
     shadowColor: '#000',
     shadowOpacity: 0.08,
     shadowRadius: 6,
@@ -53,20 +55,21 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 12,
-    color: '#666',
+    color: C.secondary,
   },
   value: {
-    fontSize: 18,
+    fontVariant: ['tabular-nums'],
+    fontSize: 24,
     fontWeight: '700',
   },
   ahead: {
-    color: '#1DB954',
+    color: C.success,
   },
   behind: {
-    color: '#E74C3C',
+    color: C.dangerText,
   },
   caption: {
     fontSize: 12,
-    color: '#666',
+    color: C.secondary,
   },
 });

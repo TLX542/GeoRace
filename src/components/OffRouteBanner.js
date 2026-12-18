@@ -1,3 +1,4 @@
+import { colors as C } from '../theme';
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { lostCountdownMs } from '../services/offRoute';
@@ -36,28 +37,31 @@ const styles = StyleSheet.create({
     top: 120,
     alignSelf: 'center',
     maxWidth: '90%',
-    backgroundColor: 'rgba(230,126,34,0.95)',
+    backgroundColor: C.background,
+    borderWidth: 2,
+    borderColor: C.warning,
     paddingVertical: 8,
     paddingHorizontal: 14,
-    borderRadius: 12,
+    borderRadius: 16,
     alignItems: 'center',
   },
   danger: {
-    backgroundColor: 'rgba(192,57,43,0.95)',
+    backgroundColor: C.dangerSurface,
+    borderColor: C.error,
   },
   title: {
-    color: '#FFFFFF',
+    color: C.text,
     fontWeight: '700',
     textAlign: 'center',
   },
   countdown: {
-    color: '#FFFFFF',
+    color: C.text,
     fontSize: 40,
     fontWeight: '800',
     lineHeight: 46,
   },
   subtitle: {
-    color: '#FFFFFF',
+    color: C.text,
     fontSize: 12,
     textAlign: 'center',
     marginTop: 2,

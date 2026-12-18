@@ -1,3 +1,4 @@
+import { colors as C } from '../theme';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
@@ -97,7 +98,7 @@ export default function CourseLeaderboardModal({ course, onClose }) {
           </View>
 
           {error ? <Text style={styles.error}>{error}</Text> : null}
-          {!board && !error ? <ActivityIndicator style={styles.spinner} color="#111" /> : null}
+          {!board && !error ? <ActivityIndicator style={styles.spinner} color={C.accent} /> : null}
           {board && board.entries.length === 0 ? (
             <Text style={styles.empty}>
               {scope === 'friends'
@@ -135,7 +136,7 @@ export default function CourseLeaderboardModal({ course, onClose }) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: C.background,
   },
   content: {
     paddingHorizontal: 20,
@@ -146,16 +147,16 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 24,
     fontWeight: '800',
-    color: '#111',
+    color: C.text,
   },
   subtitle: {
     fontSize: 13,
-    color: '#666',
+    color: C.secondary,
   },
   tabs: {
     flexDirection: 'row',
-    backgroundColor: '#F0F0F0',
-    borderRadius: 10,
+    backgroundColor: C.surface,
+    borderRadius: 16,
     padding: 3,
     marginVertical: 8,
   },
@@ -166,24 +167,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   tabActive: {
-    backgroundColor: '#fff',
+    backgroundColor: C.accent,
   },
   tabText: {
     fontWeight: '600',
-    color: '#777',
+    color: C.secondary,
   },
   tabTextActive: {
-    color: '#111',
+    color: C.background,
   },
   spinner: {
     marginVertical: 16,
   },
   error: {
-    color: '#E74C3C',
+    color: C.dangerText,
     textAlign: 'center',
   },
   empty: {
-    color: '#999',
+    color: C.muted,
     fontSize: 14,
     textAlign: 'center',
     marginVertical: 16,
@@ -192,30 +193,30 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: '#F6F6F6',
-    borderRadius: 12,
+    backgroundColor: C.surface,
+    borderRadius: 16,
     padding: 12,
   },
   rowMe: {
-    backgroundColor: '#E8F8EE',
+    backgroundColor: C.selected,
     borderWidth: 1,
-    borderColor: '#1DB954',
+    borderColor: C.accent,
   },
   rank: {
     width: 32,
     fontSize: 18,
     fontWeight: '800',
-    color: '#111',
+    color: C.text,
     textAlign: 'center',
   },
   name: {
     flex: 1,
     fontSize: 16,
     fontWeight: '600',
-    color: '#111',
+    color: C.text,
   },
   nameMe: {
-    color: '#128C3E',
+    color: C.accent,
   },
   times: {
     alignItems: 'flex-end',
@@ -223,19 +224,19 @@ const styles = StyleSheet.create({
   time: {
     fontSize: 16,
     fontWeight: '700',
-    color: '#111',
+    color: C.text,
   },
   gap: {
     fontSize: 12,
-    color: '#E74C3C',
+    color: C.dangerText,
   },
   dots: {
     textAlign: 'center',
-    color: '#999',
+    color: C.muted,
   },
   note: {
     fontSize: 12,
-    color: '#999',
+    color: C.muted,
     marginTop: 8,
   },
   footer: {
@@ -245,27 +246,27 @@ const styles = StyleSheet.create({
   },
   raceButton: {
     height: 50,
-    backgroundColor: '#1DB954',
-    borderRadius: 12,
+    backgroundColor: C.accent,
+    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
   },
   raceButtonText: {
-    color: '#fff',
+    color: C.background,
     fontSize: 17,
     fontWeight: '700',
   },
   close: {
     height: 48,
-    borderRadius: 12,
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#DDD',
+    borderColor: C.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
   closeText: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#333',
+    color: C.text,
   },
 });

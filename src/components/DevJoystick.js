@@ -1,3 +1,4 @@
+import { colors as C } from '../theme';
 import React, { useRef, useState } from 'react';
 import { PanResponder, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { getLastKnownLocation } from '../services/location';
@@ -123,7 +124,7 @@ const styles = StyleSheet.create({
     width: KNOB,
     height: KNOB,
     borderRadius: KNOB / 2,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: C.accent,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.3,
@@ -131,7 +132,7 @@ const styles = StyleSheet.create({
     elevation: 4,
   },
   chip: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: C.surface,
     paddingVertical: 6,
     paddingHorizontal: 10,
     borderRadius: 14,
@@ -142,7 +143,7 @@ const styles = StyleSheet.create({
     elevation: 3,
   },
   chipActive: {
-    backgroundColor: '#8E44AD',
+    backgroundColor: C.accent,
   },
   chipDisabled: {
     opacity: 0.5,
@@ -150,9 +151,9 @@ const styles = StyleSheet.create({
   chipText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#333',
+    color: C.text,
   },
   chipTextActive: {
-    color: '#FFFFFF',
+    color: C.background,
   },
 });

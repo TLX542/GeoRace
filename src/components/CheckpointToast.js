@@ -1,3 +1,4 @@
+import { colors as C } from '../theme';
 import React, { useEffect, useRef } from 'react';
 import { Animated, StyleSheet, Text, View } from 'react-native';
 
@@ -67,7 +68,7 @@ export default function CheckpointToast({ checkpoint, hasGhost }) {
             {deltaStr} vs ghost
           </Text>
           <Text style={[styles.caption, ahead ? styles.ahead : styles.behind]}>
-            {ahead ? '🟢 Ahead of ghost' : '🔴 Behind ghost'}
+            {ahead ? 'En avance' : 'En retard'}
           </Text>
         </>
       ) : null}
@@ -78,12 +79,13 @@ export default function CheckpointToast({ checkpoint, hasGhost }) {
 const styles = StyleSheet.create({
   container: {
     position: 'absolute',
-    top: 70,
-    alignSelf: 'center',
-    backgroundColor: 'rgba(10,10,26,0.9)',
+    top: 12,
+    right: 12,
+    maxWidth: '54%',
+    backgroundColor: 'rgba(10,10,10,0.95)',
     paddingVertical: 10,
     paddingHorizontal: 18,
-    borderRadius: 12,
+    borderRadius: 16,
     alignItems: 'center',
     shadowColor: '#000',
     shadowOpacity: 0.25,
@@ -92,7 +94,7 @@ const styles = StyleSheet.create({
     elevation: 6,
   },
   title: {
-    color: '#fff',
+    color: C.text,
     fontSize: 15,
     fontWeight: '700',
   },
@@ -106,9 +108,9 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   ahead: {
-    color: '#1DB954',
+    color: C.success,
   },
   behind: {
-    color: '#E74C3C',
+    color: C.dangerText,
   },
 });
